@@ -8,17 +8,16 @@ The objective is to evaluate different modeling approaches and develop an intera
 The interactive Shiny application allows users to generate quarterback and edge defender grade predictions, download their predictions as CSV files, and explore model results.
 
 ## Modeling Approaches
-Multiple Linear Regression
-Penalized Regression
-Random Forest
-Weighted Loss Modeling
-Stacking
-TabPFN
+Multiple Linear Regression, 
+Penalized Regression, 
+Random Forest, 
+Weighted Loss Modeling, 
+Stacking, 
+TabPFN, 
 Pre-Training with the Lasso
 
 ## Tools and Technologies
-R Studio
-Shiny
+R Studio & Shiny
 
 ## Data Source
 Pro Football Focus (PFF)
