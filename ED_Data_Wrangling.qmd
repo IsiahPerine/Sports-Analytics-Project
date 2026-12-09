@@ -1,0 +1,2374 @@
+---
+title: "ED_Data_Wrangling"
+author: "Isiah Perine"
+format: html
+editor: visual
+---
+
+```{r}
+library(tidyverse)
+library(dplyr)
+```
+
+# 2025 Data
+
+```{r}
+G6.Summary25 = read.csv("2025 ED/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary25 = read.csv("2025 ED/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Run.Defense25 = read.csv("2025 ED/G6_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "G6")
+P4.Run.Defense25 = read.csv("2025 ED/P4_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "P4")
+
+G6.Player.Stats25 = read.csv("2025 ED/G6_Player_Stats.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Player.Stats25 = read.csv("2025 ED/P4_Player_Stats.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Pass.Rushing25 = read.csv("2025 ED/G6_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "G6")
+P4.Pass.Rushing25 = read.csv("2025 ED/P4_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+summary25 <- bind_rows(G6.Summary25, P4.Summary25)
+run.defense25 <- bind_rows(G6.Run.Defense25, P4.Run.Defense25)
+player.stats25 <- bind_rows(G6.Player.Stats25, P4.Player.Stats25)
+pass.rushing25 <- bind_rows(G6.Pass.Rushing25, P4.Pass.Rushing25)
+```
+
+```{r}
+run.defense.join25 <- run.defense25 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    RUND.GRD = `RUND GRD`,
+    TFL.NG = `TFL+NG`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_run"), 
+    -c(Player.Id, Week)
+  )
+
+pass.rushing.join25 <- pass.rushing25 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    PRSH.GRD = `PRSH GRD`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_passrush"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join25 <- summary25 |>
+  select(
+    Player.Id,
+    Week,
+    DEF.GRD
+  )
+```
+
+```{r}
+ED.Data.initial25 <- player.stats25 |>
+  left_join(
+    run.defense.join25,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    pass.rushing.join25,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join25,
+    by = c("Player.Id", "Week")
+  )
+
+ED.Data25 <- ED.Data.initial25 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(ED.Data25))
+colSums(is.na(ED.Data25))
+```
+
+```{r}
+# check run defense snaps from summary for the 313 that did not match with run defense data
+ED.Data25 |>
+  filter(is.na(RUND_run)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary25 |>
+      select(Player.Id, Week, RUND),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(RUND)
+# they all have 0 RUND
+
+# change only the count/total variables to 0
+ED.Data25 <- ED.Data25 |>
+  mutate(
+    across(
+      c(
+        KEY_run,
+        RUND_run,
+        TKL_run,
+        AST_run,
+        MT_run,
+        STOP_run,
+        TFL.NG_run,
+        FF_run,
+        ADOTK_run
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 6750 NAs, replacing 9 vars for 313 rows = 2817 NAs, so should now have 3933 NAs
+sum(is.na(ED.Data25))
+```
+
+```{r}
+# check pass rush snaps from summary for the 362 that did not match with pass rushing data
+ED.Data25 |>
+  filter(is.na(PRSH_passrush)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary25 |>
+      select(Player.Id, Week, PRSH),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(PRSH)
+# they all have 0 PRSH
+
+# change only the count/total variables to 0
+ED.Data25 <- ED.Data25 |>
+  mutate(
+    across(
+      c(
+        KEY_passrush,
+        PRSH_passrush,
+        SK_passrush,
+        HT_passrush,
+        HU_passrush,
+        BD_passrush,
+        UBP_passrush,
+        CUPP_passrush,
+        BP_passrush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 3933 NAs, replacing 9 vars for 362 rows = 3258 NAs, so should now have 675 NAs
+sum(is.na(ED.Data25))
+```
+
+```{r}
+colSums(is.na(ED.Data25))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(ED.Data25[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES
+
+```{r}
+str(ED.Data25)
+```
+
+```{r}
+# to check charcter variables should actually be characters
+names(ED.Data25)[sapply(ED.Data25, is.character)]
+```
+
+## CHECKING STRANGE VALUES
+
+```{r}
+# check impossible negative values
+ED.Data25 |>
+  select(
+    DEF,
+    KEY,
+    TKL,
+    AST,
+    X1st,
+    MT,
+    SK,
+    HT,
+    HU,
+    TPR,
+    BD,
+    BP,
+    PBU,
+    INT,
+    DP.INT,
+    FF,
+    FR,
+    TFL.NG,
+    PRESS,
+    CTGT,
+    RUND_run,
+    TKL_run,
+    AST_run,
+    MT_run,
+    STOP_run,
+    TFL.NG_run,
+    FF_run,
+    PRSH_passrush,
+    SK_passrush,
+    HT_passrush,
+    HU_passrush,
+    BD_passrush,
+    UBP_passrush,
+    CUPP_passrush,
+    BP_passrush
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(ED.Data25,"ED.Data25.csv")
+```
+
+# 2024 Data
+
+```{r}
+G6.Summary24 = read.csv("2024 ED/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary24 = read.csv("2024 ED/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Run.Defense24 = read.csv("2024 ED/G6_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "G6")
+P4.Run.Defense24 = read.csv("2024 ED/P4_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "P4")
+
+G6.Player.Stats24 = read.csv("2024 ED/G6_Player_Stats.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Player.Stats24 = read.csv("2024 ED/P4_Player_Stats.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Pass.Rushing24 = read.csv("2024 ED/G6_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "G6")
+P4.Pass.Rushing24 = read.csv("2024 ED/P4_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+summary24 <- bind_rows(G6.Summary24, P4.Summary24)
+run.defense24 <- bind_rows(G6.Run.Defense24, P4.Run.Defense24)
+player.stats24 <- bind_rows(G6.Player.Stats24, P4.Player.Stats24)
+pass.rushing24 <- bind_rows(G6.Pass.Rushing24, P4.Pass.Rushing24)
+```
+
+```{r}
+run.defense.join24 <- run.defense24 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    RUND.GRD = `RUND GRD`,
+    TFL.NG = `TFL+NG`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_run"), 
+    -c(Player.Id, Week)
+  )
+
+pass.rushing.join24 <- pass.rushing24 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    PRSH.GRD = `PRSH GRD`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_passrush"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join24 <- summary24 |>
+  select(
+    Player.Id,
+    Week,
+    DEF.GRD
+  )
+```
+
+```{r}
+ED.Data.initial24 <- player.stats24 |>
+  left_join(
+    run.defense.join24,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    pass.rushing.join24,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join24,
+    by = c("Player.Id", "Week")
+  )
+
+ED.Data24 <- ED.Data.initial24 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(ED.Data24))
+colSums(is.na(ED.Data24))
+```
+
+```{r}
+# check run defense snaps from summary for the 342 that did not match with run defense data
+ED.Data24 |>
+  filter(is.na(RUND_run)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary24 |>
+      select(Player.Id, Week, RUND),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(RUND)
+# they all have 0 RUND
+
+# change only the count/total variables to 0
+ED.Data24 <- ED.Data24 |>
+  mutate(
+    across(
+      c(
+        KEY_run,
+        RUND_run,
+        TKL_run,
+        AST_run,
+        MT_run,
+        STOP_run,
+        TFL.NG_run,
+        FF_run,
+        ADOTK_run
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 7080 NAs, replacing 9 vars for 342 rows = 3078 NAs, so should now have 4002 NAs
+sum(is.na(ED.Data24))
+```
+
+```{r}
+# check pass rush snaps from summary for the 366 that did not match with pass rushing data
+ED.Data24 |>
+  filter(is.na(PRSH_passrush)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary24 |>
+      select(Player.Id, Week, PRSH),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(PRSH)
+# they all have 0 PRSH
+
+# change only the count/total variables to 0
+ED.Data24 <- ED.Data24 |>
+  mutate(
+    across(
+      c(
+        KEY_passrush,
+        PRSH_passrush,
+        SK_passrush,
+        HT_passrush,
+        HU_passrush,
+        BD_passrush,
+        UBP_passrush,
+        CUPP_passrush,
+        BP_passrush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4002 NAs, replacing 9 vars for 366 rows = 3294 NAs, so should now have 708 NAs
+sum(is.na(ED.Data24))
+```
+
+```{r}
+colSums(is.na(ED.Data24))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(ED.Data24[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES
+
+```{r}
+str(ED.Data24)
+```
+
+```{r}
+# to check charcter variables should actually be characters
+names(ED.Data24)[sapply(ED.Data24, is.character)]
+```
+
+## CHECKING STRANGE VALUES
+
+```{r}
+# check impossible negative values
+ED.Data24 |>
+  select(
+    DEF,
+    KEY,
+    TKL,
+    AST,
+    X1st,
+    MT,
+    SK,
+    HT,
+    HU,
+    TPR,
+    BD,
+    BP,
+    PBU,
+    INT,
+    DP.INT,
+    FF,
+    FR,
+    TFL.NG,
+    PRESS,
+    CTGT,
+    RUND_run,
+    TKL_run,
+    AST_run,
+    MT_run,
+    STOP_run,
+    TFL.NG_run,
+    FF_run,
+    PRSH_passrush,
+    SK_passrush,
+    HT_passrush,
+    HU_passrush,
+    BD_passrush,
+    UBP_passrush,
+    CUPP_passrush,
+    BP_passrush
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(ED.Data24,"ED.Data24.csv")
+```
+
+# 2023 Data
+
+```{r}
+G6.Summary23 = read.csv("2023 ED/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary23 = read.csv("2023 ED/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Run.Defense23 = read.csv("2023 ED/G6_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "G6")
+P4.Run.Defense23 = read.csv("2023 ED/P4_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "P4")
+
+G6.Player.Stats23 = read.csv("2023 ED/G6_Player_Stats.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Player.Stats23 = read.csv("2023 ED/P4_Player_Stats.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Pass.Rushing23 = read.csv("2023 ED/G6_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "G6")
+P4.Pass.Rushing23 = read.csv("2023 ED/P4_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+summary23 <- bind_rows(G6.Summary23, P4.Summary23)
+run.defense23 <- bind_rows(G6.Run.Defense23, P4.Run.Defense23)
+player.stats23 <- bind_rows(G6.Player.Stats23, P4.Player.Stats23)
+pass.rushing23 <- bind_rows(G6.Pass.Rushing23, P4.Pass.Rushing23)
+```
+
+```{r}
+run.defense.join23 <- run.defense23 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    RUND.GRD = `RUND GRD`,
+    TFL.NG = `TFL+NG`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_run"), 
+    -c(Player.Id, Week)
+  )
+
+pass.rushing.join23 <- pass.rushing23 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    PRSH.GRD = `PRSH GRD`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_passrush"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join23 <- summary23 |>
+  select(
+    Player.Id,
+    Week,
+    DEF.GRD
+  )
+```
+
+```{r}
+ED.Data.initial23 <- player.stats23 |>
+  left_join(
+    run.defense.join23,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    pass.rushing.join23,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join23,
+    by = c("Player.Id", "Week")
+  )
+
+ED.Data23 <- ED.Data.initial23 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(ED.Data23))
+colSums(is.na(ED.Data23))
+```
+
+```{r}
+# check run defense snaps from summary for the 318 that did not match with run defense data
+ED.Data23 |>
+  filter(is.na(RUND_run)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary23 |>
+      select(Player.Id, Week, RUND),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(RUND)
+# they all have 0 RUND
+
+# change only the count/total variables to 0
+ED.Data23 <- ED.Data23 |>
+  mutate(
+    across(
+      c(
+        KEY_run,
+        RUND_run,
+        TKL_run,
+        AST_run,
+        MT_run,
+        STOP_run,
+        TFL.NG_run,
+        FF_run,
+        ADOTK_run
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 6900 NAs, replacing 9 vars for 318 rows = 2862 NAs, so should now have 4038 NAs
+sum(is.na(ED.Data23))
+```
+
+```{r}
+# check pass rush snaps from summary for the 372 that did not match with pass rushing data
+ED.Data23 |>
+  filter(is.na(PRSH_passrush)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary23 |>
+      select(Player.Id, Week, PRSH),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(PRSH)
+# they all have 0 PRSH
+
+# change only the count/total variables to 0
+ED.Data23 <- ED.Data23 |>
+  mutate(
+    across(
+      c(
+        KEY_passrush,
+        PRSH_passrush,
+        SK_passrush,
+        HT_passrush,
+        HU_passrush,
+        BD_passrush,
+        UBP_passrush,
+        CUPP_passrush,
+        BP_passrush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4038 NAs, replacing 9 vars for 372 rows = 3348 NAs, so should now have 690 NAs
+sum(is.na(ED.Data23))
+```
+
+```{r}
+colSums(is.na(ED.Data23))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(ED.Data23[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES
+
+```{r}
+str(ED.Data23)
+```
+
+```{r}
+# to check charcter variables should actually be characters
+names(ED.Data23)[sapply(ED.Data23, is.character)]
+```
+
+## CHECKING STRANGE VALUES
+
+```{r}
+# check impossible negative values
+ED.Data23 |>
+  select(
+    DEF,
+    KEY,
+    TKL,
+    AST,
+    X1st,
+    MT,
+    SK,
+    HT,
+    HU,
+    TPR,
+    BD,
+    BP,
+    PBU,
+    INT,
+    DP.INT,
+    FF,
+    FR,
+    TFL.NG,
+    PRESS,
+    CTGT,
+    RUND_run,
+    TKL_run,
+    AST_run,
+    MT_run,
+    STOP_run,
+    TFL.NG_run,
+    FF_run,
+    PRSH_passrush,
+    SK_passrush,
+    HT_passrush,
+    HU_passrush,
+    BD_passrush,
+    UBP_passrush,
+    CUPP_passrush,
+    BP_passrush
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(ED.Data23,"ED.Data23.csv")
+```
+
+# 2022 Data
+
+```{r}
+G6.Summary22 = read.csv("2022 ED/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary22 = read.csv("2022 ED/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Run.Defense22 = read.csv("2022 ED/G6_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "G6")
+P4.Run.Defense22 = read.csv("2022 ED/P4_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "P4")
+
+G6.Player.Stats22 = read.csv("2022 ED/G6_Player_Stats.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Player.Stats22 = read.csv("2022 ED/P4_Player_Stats.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Pass.Rushing22 = read.csv("2022 ED/G6_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "G6")
+P4.Pass.Rushing22 = read.csv("2022 ED/P4_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+summary22 <- bind_rows(G6.Summary22, P4.Summary22)
+run.defense22 <- bind_rows(G6.Run.Defense22, P4.Run.Defense22)
+player.stats22 <- bind_rows(G6.Player.Stats22, P4.Player.Stats22)
+pass.rushing22 <- bind_rows(G6.Pass.Rushing22, P4.Pass.Rushing22)
+```
+
+```{r}
+run.defense.join22 <- run.defense22 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    RUND.GRD = `RUND GRD`,
+    TFL.NG = `TFL+NG`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_run"), 
+    -c(Player.Id, Week)
+  )
+
+pass.rushing.join22 <- pass.rushing22 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    PRSH.GRD = `PRSH GRD`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_passrush"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join22 <- summary22 |>
+  select(
+    Player.Id,
+    Week,
+    DEF.GRD
+  )
+```
+
+```{r}
+ED.Data.initial22 <- player.stats22 |>
+  left_join(
+    run.defense.join22,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    pass.rushing.join22,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join22,
+    by = c("Player.Id", "Week")
+  )
+
+ED.Data22 <- ED.Data.initial22 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(ED.Data22))
+colSums(is.na(ED.Data22))
+```
+
+```{r}
+# check run defense snaps from summary for the 278 that did not match with run defense data
+ED.Data22 |>
+  filter(is.na(RUND_run)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary22 |>
+      select(Player.Id, Week, RUND),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(RUND)
+# they all have 0 RUND
+
+# change only the count/total variables to 0
+ED.Data22 <- ED.Data22 |>
+  mutate(
+    across(
+      c(
+        KEY_run,
+        RUND_run,
+        TKL_run,
+        AST_run,
+        MT_run,
+        STOP_run,
+        TFL.NG_run,
+        FF_run,
+        ADOTK_run
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 6660 NAs, replacing 9 vars for 278 rows = 2502 NAs, so should now have 4158 NAs
+sum(is.na(ED.Data22))
+```
+
+```{r}
+# check pass rush snaps from summary for the 388 that did not match with pass rushing data
+ED.Data22 |>
+  filter(is.na(PRSH_passrush)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary22 |>
+      select(Player.Id, Week, PRSH),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(PRSH)
+# they all have 0 PRSH
+
+# change only the count/total variables to 0
+ED.Data22 <- ED.Data22 |>
+  mutate(
+    across(
+      c(
+        KEY_passrush,
+        PRSH_passrush,
+        SK_passrush,
+        HT_passrush,
+        HU_passrush,
+        BD_passrush,
+        UBP_passrush,
+        CUPP_passrush,
+        BP_passrush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4158 NAs, replacing 9 vars for 388 rows = 3492 NAs, so should now have 666 NAs
+sum(is.na(ED.Data22))
+```
+
+```{r}
+colSums(is.na(ED.Data22))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(ED.Data22[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES
+
+```{r}
+str(ED.Data22)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(ED.Data22)[sapply(ED.Data22, is.character)]
+```
+
+## CHECKING STRANGE VALUES
+
+```{r}
+# check impossible negative values
+ED.Data22 |>
+  select(
+    DEF,
+    KEY,
+    TKL,
+    AST,
+    X1st,
+    MT,
+    SK,
+    HT,
+    HU,
+    TPR,
+    BD,
+    BP,
+    PBU,
+    INT,
+    DP.INT,
+    FF,
+    FR,
+    TFL.NG,
+    PRESS,
+    CTGT,
+    RUND_run,
+    TKL_run,
+    AST_run,
+    MT_run,
+    STOP_run,
+    TFL.NG_run,
+    FF_run,
+    PRSH_passrush,
+    SK_passrush,
+    HT_passrush,
+    HU_passrush,
+    BD_passrush,
+    UBP_passrush,
+    CUPP_passrush,
+    BP_passrush
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(ED.Data22,"ED.Data22.csv")
+```
+
+# 2021 Data
+
+```{r}
+G6.Summary21 = read.csv("2021 ED/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary21 = read.csv("2021 ED/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Run.Defense21 = read.csv("2021 ED/G6_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "G6")
+P4.Run.Defense21 = read.csv("2021 ED/P4_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "P4")
+
+G6.Player.Stats21 = read.csv("2021 ED/G6_Player_Stats.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Player.Stats21 = read.csv("2021 ED/P4_Player_Stats.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Pass.Rushing21 = read.csv("2021 ED/G6_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "G6")
+P4.Pass.Rushing21 = read.csv("2021 ED/P4_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+summary21 <- bind_rows(G6.Summary21, P4.Summary21)
+run.defense21 <- bind_rows(G6.Run.Defense21, P4.Run.Defense21)
+player.stats21 <- bind_rows(G6.Player.Stats21, P4.Player.Stats21)
+pass.rushing21 <- bind_rows(G6.Pass.Rushing21, P4.Pass.Rushing21)
+```
+
+```{r}
+run.defense.join21 <- run.defense21 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    RUND.GRD = `RUND GRD`,
+    TFL.NG = `TFL+NG`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_run"), 
+    -c(Player.Id, Week)
+  )
+
+pass.rushing.join21 <- pass.rushing21 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    PRSH.GRD = `PRSH GRD`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_passrush"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join21 <- summary21 |>
+  select(
+    Player.Id,
+    Week,
+    DEF.GRD
+  )
+```
+
+```{r}
+ED.Data.initial21 <- player.stats21 |>
+  left_join(
+    run.defense.join21,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    pass.rushing.join21,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join21,
+    by = c("Player.Id", "Week")
+  )
+
+ED.Data21 <- ED.Data.initial21 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(ED.Data21))
+colSums(is.na(ED.Data21))
+```
+
+```{r}
+# check run defense snaps from summary for the 274 that did not match with run defense data
+ED.Data21 |>
+  filter(is.na(RUND_run)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary21 |>
+      select(Player.Id, Week, RUND),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(RUND)
+# they all have 0 RUND
+
+# change only the count/total variables to 0
+ED.Data21 <- ED.Data21 |>
+  mutate(
+    across(
+      c(
+        KEY_run,
+        RUND_run,
+        TKL_run,
+        AST_run,
+        MT_run,
+        STOP_run,
+        TFL.NG_run,
+        FF_run,
+        ADOTK_run
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 5910 NAs, replacing 9 vars for 274 rows = 2466 NAs, so should now have 3444 NAs
+sum(is.na(ED.Data21))
+```
+
+```{r}
+# check pass rush snaps from summary for the 317 that did not match with pass rushing data
+ED.Data21 |>
+  filter(is.na(PRSH_passrush)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary21 |>
+      select(Player.Id, Week, PRSH),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(PRSH)
+# they all have 0 PRSH
+
+# change only the count/total variables to 0
+ED.Data21 <- ED.Data21 |>
+  mutate(
+    across(
+      c(
+        KEY_passrush,
+        PRSH_passrush,
+        SK_passrush,
+        HT_passrush,
+        HU_passrush,
+        BD_passrush,
+        UBP_passrush,
+        CUPP_passrush,
+        BP_passrush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 3444 NAs, replacing 9 vars for 317 rows = 2853 NAs, so should now have 591 NAs
+sum(is.na(ED.Data21))
+```
+
+```{r}
+colSums(is.na(ED.Data21))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(ED.Data21[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES
+
+```{r}
+str(ED.Data21)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(ED.Data21)[sapply(ED.Data21, is.character)]
+```
+
+## CHECKING STRANGE VALUES
+
+```{r}
+# check impossible negative values
+ED.Data21 |>
+  select(
+    DEF,
+    KEY,
+    TKL,
+    AST,
+    X1st,
+    MT,
+    SK,
+    HT,
+    HU,
+    TPR,
+    BD,
+    BP,
+    PBU,
+    INT,
+    DP.INT,
+    FF,
+    FR,
+    TFL.NG,
+    PRESS,
+    CTGT,
+    RUND_run,
+    TKL_run,
+    AST_run,
+    MT_run,
+    STOP_run,
+    TFL.NG_run,
+    FF_run,
+    PRSH_passrush,
+    SK_passrush,
+    HT_passrush,
+    HU_passrush,
+    BD_passrush,
+    UBP_passrush,
+    CUPP_passrush,
+    BP_passrush
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(ED.Data21,"ED.Data21.csv")
+```
+
+# 2020 Data
+
+```{r}
+G6.Summary20 = read.csv("2020 ED/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary20 = read.csv("2020 ED/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Run.Defense20 = read.csv("2020 ED/G6_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "G6")
+P4.Run.Defense20 = read.csv("2020 ED/P4_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "P4")
+
+G6.Player.Stats20 = read.csv("2020 ED/G6_Player_Stats.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Player.Stats20 = read.csv("2020 ED/P4_Player_Stats.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Pass.Rushing20 = read.csv("2020 ED/G6_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "G6")
+P4.Pass.Rushing20 = read.csv("2020 ED/P4_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+summary20 <- bind_rows(G6.Summary20, P4.Summary20)
+run.defense20 <- bind_rows(G6.Run.Defense20, P4.Run.Defense20)
+player.stats20 <- bind_rows(G6.Player.Stats20, P4.Player.Stats20)
+pass.rushing20 <- bind_rows(G6.Pass.Rushing20, P4.Pass.Rushing20)
+```
+
+```{r}
+run.defense.join20 <- run.defense20 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    RUND.GRD = `RUND GRD`,
+    TFL.NG = `TFL+NG`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_run"), 
+    -c(Player.Id, Week)
+  )
+
+pass.rushing.join20 <- pass.rushing20 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    PRSH.GRD = `PRSH GRD`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_passrush"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join20 <- summary20 |>
+  select(
+    Player.Id,
+    Week,
+    DEF.GRD
+  )
+```
+
+```{r}
+ED.Data.initial20 <- player.stats20 |>
+  left_join(
+    run.defense.join20,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    pass.rushing.join20,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join20,
+    by = c("Player.Id", "Week")
+  )
+
+ED.Data20 <- ED.Data.initial20 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(ED.Data20))
+colSums(is.na(ED.Data20))
+```
+
+```{r}
+# check run defense snaps from summary for the 222 that did not match with run defense data
+ED.Data20 |>
+  filter(is.na(RUND_run)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary20 |>
+      select(Player.Id, Week, RUND),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(RUND)
+# they all have 0 RUND
+
+# change only the count/total variables to 0
+ED.Data20 <- ED.Data20 |>
+  mutate(
+    across(
+      c(
+        KEY_run,
+        RUND_run,
+        TKL_run,
+        AST_run,
+        MT_run,
+        STOP_run,
+        TFL.NG_run,
+        FF_run,
+        ADOTK_run
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4300 NAs, replacing 9 vars for 222 rows = 1998 NAs, so should now have 2302 NAs
+sum(is.na(ED.Data20))
+```
+
+```{r}
+# check pass rush snaps from summary for the 208 that did not match with pass rushing data
+ED.Data20 |>
+  filter(is.na(PRSH_passrush)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary20 |>
+      select(Player.Id, Week, PRSH),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(PRSH)
+# they all have 0 PRSH
+
+# change only the count/total variables to 0
+ED.Data20 <- ED.Data20 |>
+  mutate(
+    across(
+      c(
+        KEY_passrush,
+        PRSH_passrush,
+        SK_passrush,
+        HT_passrush,
+        HU_passrush,
+        BD_passrush,
+        UBP_passrush,
+        CUPP_passrush,
+        BP_passrush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 2302 NAs, replacing 9 vars for 208 rows = 1872 NAs, so should now have 430 NAs
+sum(is.na(ED.Data20))
+```
+
+```{r}
+colSums(is.na(ED.Data20))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(ED.Data20[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES
+
+```{r}
+str(ED.Data20)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(ED.Data20)[sapply(ED.Data20, is.character)]
+```
+
+## CHECKING STRANGE VALUES
+
+```{r}
+# check impossible negative values
+ED.Data20 |>
+  select(
+    DEF,
+    KEY,
+    TKL,
+    AST,
+    X1st,
+    MT,
+    SK,
+    HT,
+    HU,
+    TPR,
+    BD,
+    BP,
+    PBU,
+    INT,
+    DP.INT,
+    FF,
+    FR,
+    TFL.NG,
+    PRESS,
+    CTGT,
+    RUND_run,
+    TKL_run,
+    AST_run,
+    MT_run,
+    STOP_run,
+    TFL.NG_run,
+    FF_run,
+    PRSH_passrush,
+    SK_passrush,
+    HT_passrush,
+    HU_passrush,
+    BD_passrush,
+    UBP_passrush,
+    CUPP_passrush,
+    BP_passrush
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(ED.Data20,"ED.Data20.csv")
+```
+
+# 2019 Data
+
+```{r}
+G6.Summary19 = read.csv("2019 ED/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary19 = read.csv("2019 ED/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Run.Defense19 = read.csv("2019 ED/G6_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "G6")
+P4.Run.Defense19 = read.csv("2019 ED/P4_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "P4")
+
+G6.Player.Stats19 = read.csv("2019 ED/G6_Player_Stats.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Player.Stats19 = read.csv("2019 ED/P4_Player_Stats.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Pass.Rushing19 = read.csv("2019 ED/G6_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "G6")
+P4.Pass.Rushing19 = read.csv("2019 ED/P4_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+summary19 <- bind_rows(G6.Summary19, P4.Summary19)
+run.defense19 <- bind_rows(G6.Run.Defense19, P4.Run.Defense19)
+player.stats19 <- bind_rows(G6.Player.Stats19, P4.Player.Stats19)
+pass.rushing19 <- bind_rows(G6.Pass.Rushing19, P4.Pass.Rushing19)
+```
+
+```{r}
+run.defense.join19 <- run.defense19 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    RUND.GRD = `RUND GRD`,
+    TFL.NG = `TFL+NG`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_run"), 
+    -c(Player.Id, Week)
+  )
+
+pass.rushing.join19 <- pass.rushing19 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    PRSH.GRD = `PRSH GRD`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_passrush"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join19 <- summary19 |>
+  select(
+    Player.Id,
+    Week,
+    DEF.GRD
+  )
+```
+
+```{r}
+ED.Data.initial19 <- player.stats19 |>
+  left_join(
+    run.defense.join19,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    pass.rushing.join19,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join19,
+    by = c("Player.Id", "Week")
+  )
+
+ED.Data19 <- ED.Data.initial19 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(ED.Data19))
+colSums(is.na(ED.Data19))
+```
+
+```{r}
+# check run defense snaps from summary for the 315 that did not match with run defense data
+ED.Data19 |>
+  filter(is.na(RUND_run)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary19 |>
+      select(Player.Id, Week, RUND),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(RUND)
+# they all have 0 RUND
+
+# change only the count/total variables to 0
+ED.Data19 <- ED.Data19 |>
+  mutate(
+    across(
+      c(
+        KEY_run,
+        RUND_run,
+        TKL_run,
+        AST_run,
+        MT_run,
+        STOP_run,
+        TFL.NG_run,
+        FF_run,
+        ADOTK_run
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 6940 NAs, replacing 9 vars for 315 rows = 2835 NAs, so should now have 4105 NAs
+sum(is.na(ED.Data19))
+```
+
+```{r}
+# check pass rush snaps from summary for the 379 that did not match with pass rushing data
+ED.Data19 |>
+  filter(is.na(PRSH_passrush)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary19 |>
+      select(Player.Id, Week, PRSH),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(PRSH)
+# they all have 0 PRSH
+
+# change only the count/total variables to 0
+ED.Data19 <- ED.Data19 |>
+  mutate(
+    across(
+      c(
+        KEY_passrush,
+        PRSH_passrush,
+        SK_passrush,
+        HT_passrush,
+        HU_passrush,
+        BD_passrush,
+        UBP_passrush,
+        CUPP_passrush,
+        BP_passrush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4105 NAs, replacing 9 vars for 379 rows = 3411 NAs, so should now have 694 NAs
+sum(is.na(ED.Data19))
+```
+
+```{r}
+colSums(is.na(ED.Data19))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(ED.Data19[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES
+
+```{r}
+str(ED.Data19)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(ED.Data19)[sapply(ED.Data19, is.character)]
+```
+
+## CHECKING STRANGE VALUES
+
+```{r}
+# check impossible negative values
+ED.Data19 |>
+  select(
+    DEF,
+    KEY,
+    TKL,
+    AST,
+    X1st,
+    MT,
+    SK,
+    HT,
+    HU,
+    TPR,
+    BD,
+    BP,
+    PBU,
+    INT,
+    DP.INT,
+    FF,
+    FR,
+    TFL.NG,
+    PRESS,
+    CTGT,
+    RUND_run,
+    TKL_run,
+    AST_run,
+    MT_run,
+    STOP_run,
+    TFL.NG_run,
+    FF_run,
+    PRSH_passrush,
+    SK_passrush,
+    HT_passrush,
+    HU_passrush,
+    BD_passrush,
+    UBP_passrush,
+    CUPP_passrush,
+    BP_passrush
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(ED.Data19,"ED.Data19.csv")
+```
+
+# 2018 Data
+
+```{r}
+G6.Summary18 = read.csv("2018 ED/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary18 = read.csv("2018 ED/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Run.Defense18 = read.csv("2018 ED/G6_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "G6")
+P4.Run.Defense18 = read.csv("2018 ED/P4_Run_Defense.csv", check.names = FALSE) |>
+  select(-`RUND%`, -`GRD-%`, -`GRD+%`) |>
+  mutate(Conference_Level = "P4")
+
+G6.Player.Stats18 = read.csv("2018 ED/G6_Player_Stats.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Player.Stats18 = read.csv("2018 ED/P4_Player_Stats.csv") |>
+  mutate(Conference_Level = "P4")
+
+G6.Pass.Rushing18 = read.csv("2018 ED/G6_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "G6")
+P4.Pass.Rushing18 = read.csv("2018 ED/P4_Pass_Rushing.csv", check.names = FALSE) |>
+  select(-TPR, -`WIN%`, -`PR%`, -PRP) |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+summary18 <- bind_rows(G6.Summary18, P4.Summary18)
+run.defense18 <- bind_rows(G6.Run.Defense18, P4.Run.Defense18)
+player.stats18 <- bind_rows(G6.Player.Stats18, P4.Player.Stats18)
+pass.rushing18 <- bind_rows(G6.Pass.Rushing18, P4.Pass.Rushing18)
+```
+
+```{r}
+run.defense.join18 <- run.defense18 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    RUND.GRD = `RUND GRD`,
+    TFL.NG = `TFL+NG`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_run"), 
+    -c(Player.Id, Week)
+  )
+
+pass.rushing.join18 <- pass.rushing18 |>
+  rename(
+    Player.Id = `Player Id`,
+    Player.GSIS = `Player GSIS`,
+    Player.College.GSIS = `Player College GSIS`,
+    Player.Sportradar.Id = `Player Sportradar Id`,
+    X. = `#`,
+    PRSH.GRD = `PRSH GRD`
+  ) |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_passrush"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join18 <- summary18 |>
+  select(
+    Player.Id,
+    Week,
+    DEF.GRD
+  )
+```
+
+```{r}
+ED.Data.initial18 <- player.stats18 |>
+  left_join(
+    run.defense.join18,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    pass.rushing.join18,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join18,
+    by = c("Player.Id", "Week")
+  )
+
+ED.Data18 <- ED.Data.initial18 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(ED.Data18))
+colSums(is.na(ED.Data18))
+```
+
+```{r}
+# check run defense snaps from summary for the 305 that did not match with run defense data
+ED.Data18 |>
+  filter(is.na(RUND_run)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary18 |>
+      select(Player.Id, Week, RUND),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(RUND)
+# they all have 0 RUND
+
+# change only the count/total variables to 0
+ED.Data18 <- ED.Data18 |>
+  mutate(
+    across(
+      c(
+        KEY_run,
+        RUND_run,
+        TKL_run,
+        AST_run,
+        MT_run,
+        STOP_run,
+        TFL.NG_run,
+        FF_run,
+        ADOTK_run
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 6280 NAs, replacing 9 vars for 305 rows = 2745 NAs, so should now have 3535 NAs
+sum(is.na(ED.Data18))
+```
+
+```{r}
+# check pass rush snaps from summary for the 323 that did not match with pass rushing data
+ED.Data18 |>
+  filter(is.na(PRSH_passrush)) |>
+  select(
+    Player.Id, Name, Team, Week, Opp
+  ) |>
+  left_join(
+    summary18 |>
+      select(Player.Id, Week, PRSH),
+    by = c("Player.Id", "Week")
+  ) |>
+  count(PRSH)
+# they all have 0 PRSH
+
+# change only the count/total variables to 0
+ED.Data18 <- ED.Data18 |>
+  mutate(
+    across(
+      c(
+        KEY_passrush,
+        PRSH_passrush,
+        SK_passrush,
+        HT_passrush,
+        HU_passrush,
+        BD_passrush,
+        UBP_passrush,
+        CUPP_passrush,
+        BP_passrush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 3535 NAs, replacing 9 vars for 323 rows = 2907 NAs, so should now have 628 NAs
+sum(is.na(ED.Data18))
+```
+
+```{r}
+colSums(is.na(ED.Data18))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(ED.Data18[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES
+
+```{r}
+str(ED.Data18)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(ED.Data18)[sapply(ED.Data18, is.character)]
+```
+
+## CHECKING STRANGE VALUES
+
+```{r}
+# check impossible negative values
+ED.Data18 |>
+  select(
+    DEF,
+    KEY,
+    TKL,
+    AST,
+    X1st,
+    MT,
+    SK,
+    HT,
+    HU,
+    TPR,
+    BD,
+    BP,
+    PBU,
+    INT,
+    DP.INT,
+    FF,
+    FR,
+    TFL.NG,
+    PRESS,
+    CTGT,
+    RUND_run,
+    TKL_run,
+    AST_run,
+    MT_run,
+    STOP_run,
+    TFL.NG_run,
+    FF_run,
+    PRSH_passrush,
+    SK_passrush,
+    HT_passrush,
+    HU_passrush,
+    BD_passrush,
+    UBP_passrush,
+    CUPP_passrush,
+    BP_passrush
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(ED.Data18,"ED.Data18.csv")
+```
+
+```{r}
+df25 <- read.csv("ED.Data25.csv") |>
+  mutate(Season = 2025) |>
+  select(-X)
+df24 <- read.csv("ED.Data24.csv") |>
+  mutate(Season = 2024) |>
+  select(-X)
+df23 <- read.csv("ED.Data23.csv") |>
+  mutate(Season = 2023) |>
+  select(-X)
+df22 <- read.csv("ED.Data22.csv") |>
+  mutate(Season = 2022) |>
+  select(-X)
+df21 <- read.csv("ED.Data21.csv") |>
+  mutate(Season = 2021) |>
+  select(-X)
+df20 <- read.csv("ED.Data20.csv") |>
+  mutate(Season = 2020) |>
+  select(-X)
+df19 <- read.csv("ED.Data19.csv") |>
+  mutate(Season = 2019) |>
+  select(-X)
+df18 <- read.csv("ED.Data18.csv") |>
+  mutate(Season = 2018) |>
+  select(-X)
+```
+
+```{r}
+dim(df25)[1] + dim(df24)[1] + dim(df23)[1] + dim(df22)[1] + dim(df21)[1] + dim(df20)[1] + dim(df19)[1] + dim(df18)[1]
+```
+
+```{r}
+dim(df25)
+dim(df24)
+dim(df23)
+dim(df22)
+dim(df21)
+dim(df20)
+dim(df19)
+dim(df18)
+```
+
+# FINAL DATASET
+
+```{r}
+ED.Data <- bind_rows(
+  df25,
+  df24,
+  df23,
+  df22,
+  df21,
+  df20,
+  df19,
+  df18
+)
+
+dim(ED.Data)
+```
+
+```{r}
+names(ED.Data)
+```
+
+```{r}
+write.csv(ED.Data,"ED.Data.csv", row.names = FALSE)
+```

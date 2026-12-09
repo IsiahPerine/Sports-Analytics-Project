@@ -1,0 +1,3322 @@
+---
+title: "QB_Data_Wrangling"
+format: html
+---
+
+```{r}
+# Which measurable characteristics of quarterback performance best explain PFF's independent play-by-play evaluation of overall QB performance?
+
+# https://www.pff.com/news/nfl-quarterback-play-level-data?utm_source=chatgpt.com
+# explains how Offensive Grade is created
+```
+
+
+```{r}
+library(tidyverse)
+library(dplyr)
+```
+
+# 2025 Data
+
+```{r}
+G6.Launch25 = read.csv("2025 QB/G6_Launch.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Launch25 = read.csv("2025 QB/P4_Launch.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Passing.Stats25 = read.csv("2025 QB/G6_Passing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Passing.Stats25 = read.csv("2025 QB/P4_Passing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Rushing.Stats25 = read.csv("2025 QB/G6_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Rushing.Stats25 = read.csv("2025 QB/P4_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Throw.Accuracy25 = read.csv("2025 QB/G6_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Throw.Accuracy25 = read.csv("2025 QB/P4_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Summary25 = read.csv("2025 QB/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary25 = read.csv("2025 QB/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+```
+
+```{r}
+launch25 <- bind_rows(G6.Launch25, P4.Launch25)
+passing25 <- bind_rows(G6.Passing.Stats25, P4.Passing.Stats25)
+rushing25 <- bind_rows(G6.Rushing.Stats25, P4.Rushing.Stats25)
+accuracy25 <- bind_rows(G6.Throw.Accuracy25, P4.Throw.Accuracy25)
+summary25 <- bind_rows(G6.Summary25, P4.Summary25)
+```
+
+```{r}
+rushing.join25 <- rushing25 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_rush"),
+    -c(Player.Id, Week)
+  )
+
+
+accuracy.join25 <- accuracy25 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_accuracy"),
+    -c(Player.Id, Week)
+  )
+
+
+launch.join25 <- launch25 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_launch"),
+    -c(Player.Id, Week)
+  )
+
+summary.join25 <- summary25 |>
+  select(
+    Player.Id,
+    Week,
+    OFF.GRD
+  )
+```
+
+```{r}
+QB.Data.initial25 <- passing25 |>
+  left_join(
+    rushing.join25,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    accuracy.join25,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    launch.join25,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join25,
+    by = c("Player.Id", "Week")
+  )
+
+QB.Data25 <- QB.Data.initial25 |>
+    select(
+        -Rank,
+        -Player.GSIS,
+        -Player.College.GSIS,
+        -Player.Sportradar.Id,
+    ) |>
+        rename(Jersey.Number = X.)
+```
+
+## CHECKING NA's 
+
+```{r}
+sum(is.na(QB.Data25))
+colSums(is.na(QB.Data25))
+```
+
+```{r}
+# to see the 241 that did not match with rushing data
+QB.Data25 |>
+  filter(is.na(ATT_rush)) |>
+  select(Name, Team, Week, Opp, ATT, PASS.YDS, ATT_rush)
+
+
+# what is the minimum ATT included 
+rushing25 |>
+  arrange(ATT) |>
+  select(Name, Team, Week, ATT, RUSH.YDS, SCR) |>
+  head(20)
+# It appears PFF only includes a QB in this export when he records at least one rushing attempt.
+
+
+# are all 241 associated with zero scrambles in the passing data?
+QB.Data25 |>
+  filter(is.na(ATT_rush)) |>
+  count(SCR)
+# all 241 have 0 SCR
+
+
+# change only the count/total variables to 0
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    across(
+      c(
+        KEY_rush,
+        ATT_rush,
+        RUSH.YDS_rush,
+        YPC_rush,
+        RUN.TD_rush,
+        X1D.RUSH_rush,
+        FUM_rush,
+        FUML_rush,
+        MTF.RUN_rush,
+        YBC_rush,
+        YBC.ATT_rush,
+        YCO_rush,
+        YCO.ATT_rush,
+        SCR_rush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4360 NAs, replacing 14 vars for 241 rows = 3374 NAs, so should now have 986 NAs
+sum(is.na(QB.Data25))
+```
+
+```{r}
+# to see the 33 that did not match with accuracy data
+QB.Data25 |>
+  filter(is.na(ATT_accuracy)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, COMP, PASS.YDS,
+    ATT_accuracy
+  )
+# they all 0 Atts
+
+
+# change only the count/total variables to 0
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    ATT_accuracy = replace_na(ATT_accuracy, 0),
+    ACC.ATT_accuracy = replace_na(ACC.ATT_accuracy, 0)
+  )
+```
+
+```{r}
+# had 986 NAs, replacing 2 vars for 33 rows = 66 NAs, so should now have 920 NAs
+sum(is.na(QB.Data25))
+```
+
+```{r}
+# all 33 that did not match with launch data are due to the 0 ATTs previously observed
+# change only the count/total variables to 0
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    across(
+      ends_with("_launch"),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 920 NAs, replacing 14 vars for 33 rows = 462 NAs, so should now have 458 NAs
+sum(is.na(QB.Data25))
+```
+
+```{r}
+# to see the 19 miss pass grades
+QB.Data25 |>
+  filter(is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    PASS.TD, INT, PASS.GRD
+  )
+# they all have 0 ATT, COMP, PASS.YDS, PASS.TD, and INT
+# so they recorded a dropback but never actually attempted a pass
+```
+
+```{r}
+# 33 with 0 pass attempts but only 19 have missing pass grade
+# so 14 0 pass attempt players got a pass grade, why?
+QB.Data25 |>
+  filter(ATT == 0, !is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, SCR, SK,
+    PASS.GRD
+  )
+# most either scrambled or got sack
+
+
+# but 1 guy, Shay Smith, didn't do either
+QB.Data25 |>
+  filter(
+    Name == "Shay Smith",
+    Week == "Wk. 12"
+  ) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    SK, SCR, BP, PBU, TWP, BTT, DP,
+    PASS.GRD
+  )
+# still not sure as to why he recived a grade but I wil assume PFF has a reason for doing so 
+```
+
+```{r}
+colSums(is.na(QB.Data25))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(QB.Data25[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES 
+
+```{r}
+str(QB.Data25)
+```
+
+```{r}
+# 7 variables with percents that are character variables
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    COMP. = as.numeric(sub("%", "", COMP.))
+  )
+
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    P.ATT._accuracy = as.numeric(sub("%", "", P.ATT._accuracy))
+  )
+
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    PLUS._accuracy = as.numeric(sub("%", "", PLUS._accuracy))
+  )
+
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    ACC._accuracy = as.numeric(sub("%", "", ACC._accuracy))
+  )
+
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    CAT.INAC._accuracy = as.numeric(sub("%", "", CAT.INAC._accuracy))
+  )
+
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    UNC.INAC._accuracy = as.numeric(sub("%", "", UNC.INAC._accuracy))
+  )
+
+QB.Data25 <- QB.Data25 |>
+  mutate(
+    OTHER._accuracy = as.numeric(sub("%", "", OTHER._accuracy))
+  )
+
+str(QB.Data25$COMP.)
+str(QB.Data25$P.ATT._accuracy)
+str(QB.Data25$PLUS._accuracy)
+str(QB.Data25$ACC._accuracy)
+str(QB.Data25$CAT.INAC._accuracy)
+str(QB.Data25$UNC.INAC._accuracy)
+str(QB.Data25$OTHER._accuracy)
+```
+
+```{r}
+# to check charcter variables should actually be characters
+names(QB.Data25)[sapply(QB.Data25, is.character)]
+```
+
+## CHECKING STRANGE VALUES 
+
+```{r}
+# check percent variables first
+QB.Data25 |>
+  select(
+    COMP.,
+    P.ATT._accuracy,
+    PLUS._accuracy,
+    ACC._accuracy,
+    CAT.INAC._accuracy,
+    UNC.INAC._accuracy,
+    OTHER._accuracy
+  ) |>
+  summary()
+# other accuracy has a max of 200% for some reason
+
+QB.Data25 |>
+  filter(OTHER._accuracy > 100) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, ATT_accuracy,
+    ACC.ATT_accuracy,
+    OTHER._accuracy
+  )
+# there are 6 players with other accuracy > 100
+# can't seem to tell why, but again I wil assume PFF has a reason for doing so
+```
+
+```{r}
+# check impossible negative values
+QB.Data25 |>
+  select(
+    DB,
+    ATT,
+    COMP,
+    PASS.TD,
+    INT,
+    SK,
+    SCR,
+    BP,
+    PBU,
+    TWP,
+    BTT,
+    DP,
+    X1D,
+    ATT_rush,
+    RUN.TD_rush,
+    X1D.RUSH_rush,
+    FUM_rush,
+    FUML_rush,
+    MTF.RUN_rush,
+    SCR_rush,
+    ATT_accuracy,
+    ACC.ATT_accuracy,
+    ATT_launch,
+    I.S.POCKET_launch,
+    O.S.POCKET_launch,
+    Launch.LT_launch,
+    X4..LT_launch,
+    X3.LT_launch,
+    X2.LT_launch,
+    X1.LT_launch,
+    C_launch,
+    X1.RT_launch,
+    X2.RT_launch,
+    X3.RT_launch,
+    X4..RT_launch,
+    Launch.RT_launch
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(QB.Data25,"QB.Data25.csv")
+```
+
+
+# 2024 DATA
+
+```{r}
+G6.Launch24 = read.csv("2024 QB/G6_Launch.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Launch24 = read.csv("2024 QB/P4_Launch.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Passing.Stats24 = read.csv("2024 QB/G6_Passing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Passing.Stats24 = read.csv("2024 QB/P4_Passing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Rushing.Stats24 = read.csv("2024 QB/G6_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Rushing.Stats24 = read.csv("2024 QB/P4_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Throw.Accuracy24 = read.csv("2024 QB/G6_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Throw.Accuracy24 = read.csv("2024 QB/P4_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Summary24 = read.csv("2024 QB/G6_Summary.csv") |>
+  mutate(Conference_Level = "G6")
+P4.Summary24 = read.csv("2024 QB/P4_Summary.csv") |>
+  mutate(Conference_Level = "P4")
+```
+
+
+```{r}
+launch24 <- bind_rows(G6.Launch24, P4.Launch24)
+passing24 <- bind_rows(G6.Passing.Stats24, P4.Passing.Stats24)
+rushing24 <- bind_rows(G6.Rushing.Stats24, P4.Rushing.Stats24)
+accuracy24 <- bind_rows(G6.Throw.Accuracy24, P4.Throw.Accuracy24)
+summary24 <- bind_rows(G6.Summary24, P4.Summary24)
+```
+
+
+```{r}
+rushing.join24 <- rushing24 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_rush"),
+    -c(Player.Id, Week)
+  )
+
+
+accuracy.join24 <- accuracy24 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_accuracy"),
+    -c(Player.Id, Week)
+  )
+
+
+launch.join24 <- launch24 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_launch"),
+    -c(Player.Id, Week)
+  )
+
+summary.join24 <- summary24 |>
+  select(
+    Player.Id,
+    Week,
+    OFF.GRD
+  )
+```
+
+
+```{r}
+QB.Data.initial24 <- passing24 |>
+  left_join(
+    rushing.join24,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    accuracy.join24,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    launch.join24,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join24,
+    by = c("Player.Id", "Week")
+)
+
+QB.Data24 <- QB.Data.initial24 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+
+## CHECKING NA's 
+
+```{r}
+sum(is.na(QB.Data24))
+colSums(is.na(QB.Data24))
+```
+
+
+```{r}
+# to see the 225 that did not match with rushing data
+QB.Data24 |>
+  filter(is.na(ATT_rush)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, PASS.YDS, ATT_rush
+  )
+
+
+# are all 225 associated with zero scrambles in the passing data?
+QB.Data24 |>
+  filter(is.na(ATT_rush)) |>
+  count(SCR)
+# all 225 have 0 SCR
+
+
+# change only the count/total variables to 0
+QB.Data24 <- QB.Data24 |>
+  mutate(
+    across(
+      c(
+        KEY_rush,
+        ATT_rush,
+        RUSH.YDS_rush,
+        YPC_rush,
+        RUN.TD_rush,
+        X1D.RUSH_rush,
+        FUM_rush,
+        FUML_rush,
+        MTF.RUN_rush,
+        YBC_rush,
+        YBC.ATT_rush,
+        YCO_rush,
+        YCO.ATT_rush,
+        SCR_rush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+
+```
+
+```{r}
+# had 3986 NAs, replacing 14 vars for 225 rows = 3150 NAs, so should now have 836 NAs
+sum(is.na(QB.Data24))
+```
+
+
+```{r}
+# to see the 27 that did not match with accuracy data
+QB.Data24 |>
+  filter(is.na(ATT_accuracy)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, COMP, PASS.YDS,
+    ATT_accuracy
+  )
+# they all 0 Atts
+
+
+# change only the count/total variables to 0
+QB.Data24 <- QB.Data24 |>
+  mutate(
+    ATT_accuracy = replace_na(ATT_accuracy, 0),
+    ACC.ATT_accuracy = replace_na(ACC.ATT_accuracy, 0)
+  )
+```
+
+
+```{r}
+# had 836 NAs, replacing 2 vars for 27 rows = 54 NAs, so should now have 782 NAs
+sum(is.na(QB.Data24))
+```
+
+
+```{r}
+# all 27 that did not match with launch data are due to the 0 ATTs previously observed
+# change only the count/total variables to 0
+QB.Data24 <- QB.Data24 |>
+  mutate(
+    across(
+      ends_with("_launch"),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+
+```{r}
+# had 782 NAs, replacing 14 vars for 27 rows = 378 NAs, so should now have 404 NAs
+sum(is.na(QB.Data24))
+```
+
+
+```{r}
+# to see the 17 miss pass grades
+QB.Data24 |>
+  filter(is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    PASS.TD, INT, PASS.GRD
+  )
+# they all have 0 ATT, COMP, PASS.YDS, PASS.TD, and INT
+# so they recorded a dropback but never actually attempted a pass
+```
+
+
+```{r}
+# 27 with 0 pass attempts but only 17 have missing pass grade
+# so 10 0 pass attempt players got a pass grade, why?
+QB.Data24 |>
+  filter(ATT == 0, !is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, SCR, SK,
+    PASS.GRD
+  )
+# most either scrambled or got sack
+
+# but 1 guy, Christopher Vizzina, didn't do either
+QB.Data24 |>
+  filter(
+    Name == "Christopher Vizzina",
+    Week == "Wk. 5"
+  ) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    SK, SCR, BP, PBU, TWP, BTT, DP,
+    PASS.GRD
+  )
+# still not sure as to why he recived a grade but I wil assume PFF has a reason for doing so
+```
+
+
+```{r}
+colSums(is.na(QB.Data24))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(QB.Data24[c("Player.Id", "Week")]))
+# 0
+```
+
+## CHECKING DATA TYPES 
+
+```{r}
+str(QB.Data24)
+```
+
+```{r}
+# 7 variables with percents that are character variables
+QB.Data24 <- QB.Data24 |>
+  mutate(
+    across(
+      c(
+        COMP.,
+        P.ATT._accuracy,
+        PLUS._accuracy,
+        ACC._accuracy,
+        CAT.INAC._accuracy,
+        UNC.INAC._accuracy,
+        OTHER._accuracy
+      ),
+      ~ as.numeric(sub("%", "", .x))
+    )
+  )
+
+str(QB.Data24$COMP.)
+str(QB.Data24$P.ATT._accuracy)
+str(QB.Data24$PLUS._accuracy)
+str(QB.Data24$ACC._accuracy)
+str(QB.Data24$CAT.INAC._accuracy)
+str(QB.Data24$UNC.INAC._accuracy)
+str(QB.Data24$OTHER._accuracy)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(QB.Data24)[sapply(QB.Data24, is.character)]
+```
+
+## CHECKING STRANGE VALUES 
+
+```{r}
+# check percent variables first
+QB.Data24 |>
+  select(
+    COMP.,
+    P.ATT._accuracy,
+    PLUS._accuracy,
+    ACC._accuracy,
+    CAT.INAC._accuracy,
+    UNC.INAC._accuracy,
+    OTHER._accuracy
+  ) |>
+  summary()
+# other accuracy has a max of 300% for some reason
+
+QB.Data24 |>
+  filter(OTHER._accuracy > 100) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, ATT_accuracy,
+    ACC.ATT_accuracy,
+    OTHER._accuracy
+  )
+# there are 4 players with other accuracy > 100
+# can't seem to tell why, but again I wil assume PFF has a reason for doing so
+```
+
+```{r}
+# check impossible negative values
+QB.Data24 |>
+  select(
+    DB,
+    ATT,
+    COMP,
+    PASS.TD,
+    INT,
+    SK,
+    SCR,
+    BP,
+    PBU,
+    TWP,
+    BTT,
+    DP,
+    X1D,
+    ATT_rush,
+    RUN.TD_rush,
+    X1D.RUSH_rush,
+    FUM_rush,
+    FUML_rush,
+    MTF.RUN_rush,
+    SCR_rush,
+    ATT_accuracy,
+    ACC.ATT_accuracy,
+    ATT_launch,
+    I.S.POCKET_launch,
+    O.S.POCKET_launch,
+    Launch.LT_launch,
+    X4..LT_launch,
+    X3.LT_launch,
+    X2.LT_launch,
+    X1.LT_launch,
+    C_launch,
+    X1.RT_launch,
+    X2.RT_launch,
+    X3.RT_launch,
+    X4..RT_launch,
+    Launch.RT_launch
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(QB.Data24,"QB.Data24.csv")
+```
+
+
+
+# 2023 DATA
+
+```{r}
+G6.Launch23 = read.csv("2023 QB/G6_Launch.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Launch23 = read.csv("2023 QB/P4_Launch.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Passing.Stats23 = read.csv("2023 QB/G6_Passing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Passing.Stats23 = read.csv("2023 QB/P4_Passing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Rushing.Stats23 = read.csv("2023 QB/G6_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Rushing.Stats23 = read.csv("2023 QB/P4_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Throw.Accuracy23 = read.csv("2023 QB/G6_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Throw.Accuracy23 = read.csv("2023 QB/P4_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Summary23 = read.csv("2023 QB/G6_Summary.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Summary23 = read.csv("2023 QB/P4_Summary.csv") |>
+    mutate(Conference_Level = "P4")
+```
+
+```{r}
+launch23 <- bind_rows(G6.Launch23, P4.Launch23)
+passing23 <- bind_rows(G6.Passing.Stats23, P4.Passing.Stats23)
+rushing23 <- bind_rows(G6.Rushing.Stats23, P4.Rushing.Stats23)
+accuracy23 <- bind_rows(G6.Throw.Accuracy23, P4.Throw.Accuracy23)
+summary23 <- bind_rows(G6.Summary23, P4.Summary23)
+```
+
+```{r}
+rushing.join23 <- rushing23 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_rush"),
+    -c(Player.Id, Week)
+  )
+
+
+accuracy.join23 <- accuracy23 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_accuracy"),
+    -c(Player.Id, Week)
+  )
+
+
+launch.join23 <- launch23 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+    -Name,
+    -Team,
+    -X.,
+    -POS,
+    -Opp,
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_launch"),
+    -c(Player.Id, Week)
+  )
+
+summary.join23 <- summary23 |>
+  select(
+    Player.Id,
+    Week,
+    OFF.GRD
+  )
+```
+
+
+```{r}
+QB.Data.initial23 <- passing23 |>
+  left_join(
+    rushing.join23,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    accuracy.join23,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    launch.join23,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join23,
+    by = c("Player.Id", "Week")
+  )
+
+QB.Data23 <- QB.Data.initial23 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(QB.Data23))
+colSums(is.na(QB.Data23))
+```
+
+```{r}
+# to see the 252 that did not match with rushing data
+QB.Data23 |>
+  filter(is.na(ATT_rush)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, PASS.YDS, ATT_rush
+  )
+
+
+# are all 252 associated with zero scrambles in the passing data?
+QB.Data23 |>
+  filter(is.na(ATT_rush)) |>
+  count(SCR)
+# all 225 have 0 SCR
+
+
+# change only the count/total variables to 0
+QB.Data23 <- QB.Data23 |>
+  mutate(
+    across(
+      c(
+        KEY_rush,
+        ATT_rush,
+        RUSH.YDS_rush,
+        YPC_rush,
+        RUN.TD_rush,
+        X1D.RUSH_rush,
+        FUM_rush,
+        FUML_rush,
+        MTF.RUN_rush,
+        YBC_rush,
+        YBC.ATT_rush,
+        YCO_rush,
+        YCO.ATT_rush,
+        SCR_rush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4501 NAs, replacing 14 vars for 252 rows = 3528 NAs, so should now have 973 NAs
+sum(is.na(QB.Data23))
+```
+
+```{r}
+# to see the 32 that did not match with accuracy data
+QB.Data23 |>
+  filter(is.na(ATT_accuracy)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, COMP, PASS.YDS,
+    ATT_accuracy
+  )
+# they all 0 Atts
+
+
+# change only the count/total variables to 0
+QB.Data23 <- QB.Data23 |>
+  mutate(
+    ATT_accuracy = replace_na(ATT_accuracy, 0),
+    ACC.ATT_accuracy = replace_na(ACC.ATT_accuracy, 0)
+  )
+```
+
+```{r}
+# had 973 NAs, replacing 2 vars for 32 rows = 64 NAs, so should now have 909 NAs
+sum(is.na(QB.Data23))
+```
+
+```{r}
+# all 32 that did not match with launch data are due to the 0 ATTs previously observed
+# change only the count/total variables to 0
+QB.Data23 <- QB.Data23 |>
+  mutate(
+    across(
+      ends_with("_launch"),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 909 NAs, replacing 14 vars for 32 rows = 448 NAs, so should now have 461 NAs
+sum(is.na(QB.Data23))
+```
+
+```{r}
+# to see the 14 miss pass grades
+QB.Data23 |>
+  filter(is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    PASS.TD, INT, PASS.GRD
+  )
+# they all have 0 ATT, COMP, PASS.YDS, PASS.TD, and INT
+# so they recorded a dropback but never actually attempted a pass
+```
+
+```{r}
+# 32 with 0 pass attempts but only 14 have missing pass grade
+# so 18 0 pass attempt players got a pass grade, why?
+QB.Data23 |>
+  filter(ATT == 0, !is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, SCR, SK,
+    PASS.GRD
+  )
+# most either scrambled or got sack
+
+# but 1 guy, Kaiya Sheron, didn't do either
+QB.Data23 |>
+  filter(
+    Name == "Kaiya Sheron",
+    Week == "Wk. 12"
+  ) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    SK, SCR, BP, PBU, TWP, BTT, DP,
+    PASS.GRD
+  )
+# still not sure as to why he recived a grade but I wil assume PFF has a reason for doing so
+```
+
+```{r}
+colSums(is.na(QB.Data23))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(QB.Data23[c("Player.Id", "Week")]))
+# 0
+```
+
+
+## CHECKING DATA TYPES 
+
+```{r}
+str(QB.Data23)
+```
+
+```{r}
+# 7 variables with percents that are character variables
+QB.Data23 <- QB.Data23 |>
+  mutate(
+    across(
+      c(
+        COMP.,
+        P.ATT._accuracy,
+        PLUS._accuracy,
+        ACC._accuracy,
+        CAT.INAC._accuracy,
+        UNC.INAC._accuracy,
+        OTHER._accuracy
+      ),
+      ~ as.numeric(sub("%", "", .x))
+    )
+  )
+
+str(QB.Data23$COMP.)
+str(QB.Data23$P.ATT._accuracy)
+str(QB.Data23$PLUS._accuracy)
+str(QB.Data23$ACC._accuracy)
+str(QB.Data23$CAT.INAC._accuracy)
+str(QB.Data23$UNC.INAC._accuracy)
+str(QB.Data23$OTHER._accuracy)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(QB.Data23)[sapply(QB.Data23, is.character)]
+```
+
+
+## CHECKING STRANGE VALUES 
+
+```{r}
+# check percent variables first
+QB.Data23 |>
+  select(
+    COMP.,
+    P.ATT._accuracy,
+    PLUS._accuracy,
+    ACC._accuracy,
+    CAT.INAC._accuracy,
+    UNC.INAC._accuracy,
+    OTHER._accuracy
+  ) |>
+  summary()
+# other accuracy has a max of 200% for some reason
+
+QB.Data23 |>
+  filter(OTHER._accuracy > 100) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, ATT_accuracy,
+    ACC.ATT_accuracy,
+    OTHER._accuracy
+  )
+# there are 3 players with other accuracy > 100
+# can't seem to tell why, but again I will assume PFF has a reason for doing so
+```
+
+```{r}
+# check impossible negative values
+QB.Data23 |>
+  select(
+    DB,
+    ATT,
+    COMP,
+    PASS.TD,
+    INT,
+    SK,
+    SCR,
+    BP,
+    PBU,
+    TWP,
+    BTT,
+    DP,
+    X1D,
+    ATT_rush,
+    RUN.TD_rush,
+    X1D.RUSH_rush,
+    FUM_rush,
+    FUML_rush,
+    MTF.RUN_rush,
+    SCR_rush,
+    ATT_accuracy,
+    ACC.ATT_accuracy,
+    ATT_launch,
+    I.S.POCKET_launch,
+    O.S.POCKET_launch,
+    Launch.LT_launch,
+    X4..LT_launch,
+    X3.LT_launch,
+    X2.LT_launch,
+    X1.LT_launch,
+    C_launch,
+    X1.RT_launch,
+    X2.RT_launch,
+    X3.RT_launch,
+    X4..RT_launch,
+    Launch.RT_launch
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(QB.Data23,"QB.Data23.csv")
+```
+
+
+
+# 2022 Data
+
+```{r}
+G6.Launch22 = read.csv("2022 QB/G6_Launch.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Launch22 = read.csv("2022 QB/P4_Launch.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Passing.Stats22 = read.csv("2022 QB/G6_Passing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Passing.Stats22 = read.csv("2022 QB/P4_Passing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Rushing.Stats22 = read.csv("2022 QB/G6_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Rushing.Stats22 = read.csv("2022 QB/P4_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Throw.Accuracy22 = read.csv("2022 QB/G6_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Throw.Accuracy22 = read.csv("2022 QB/P4_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Summary22 = read.csv("2022 QB/G6_Summary.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Summary22 = read.csv("2022 QB/P4_Summary.csv") |>
+    mutate(Conference_Level = "P4")
+```
+
+```{r}
+launch22 <- bind_rows(G6.Launch22, P4.Launch22)
+passing22 <- bind_rows(G6.Passing.Stats22, P4.Passing.Stats22)
+rushing22 <- bind_rows(G6.Rushing.Stats22, P4.Rushing.Stats22)
+accuracy22 <- bind_rows(G6.Throw.Accuracy22, P4.Throw.Accuracy22)
+summary22 <- bind_rows(G6.Summary22, P4.Summary22)
+```
+
+```{r}
+rushing.join22 <- rushing22 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_rush"), 
+    -c(Player.Id, Week)
+  )
+
+accuracy.join22 <- accuracy22 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_accuracy"), 
+    -c(Player.Id, Week)
+  )
+
+launch.join22 <- launch22 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_launch"), 
+    -c(Player.Id, Week)
+  )
+
+ summary.join22 <- summary22 |>
+  select(
+    Player.Id,
+    Week,
+    OFF.GRD
+  )
+```
+
+```{r}
+QB.Data.initial22 <- passing22 |>
+  left_join(
+    rushing.join22,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    accuracy.join22,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    launch.join22,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join22,
+    by = c("Player.Id", "Week")
+  )
+
+QB.Data22 <- QB.Data.initial22 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(QB.Data22))
+colSums(is.na(QB.Data22))
+```
+
+```{r}
+# to see the 255 that did not match with rushing data
+QB.Data22 |>
+  filter(is.na(ATT_rush)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, PASS.YDS, ATT_rush
+  )
+
+
+# are all 255 associated with zero scrambles in the passing data?
+QB.Data22 |>
+  filter(is.na(ATT_rush)) |>
+  count(SCR)
+# all 255 have 0 SCR
+
+
+# change only the count/total variables to 0
+QB.Data22 <- QB.Data22 |>
+  mutate(
+    across(
+      c(
+        KEY_rush,
+        ATT_rush,
+        RUSH.YDS_rush,
+        YPC_rush,
+        RUN.TD_rush,
+        X1D.RUSH_rush,
+        FUM_rush,
+        FUML_rush,
+        MTF.RUN_rush,
+        YBC_rush,
+        YBC.ATT_rush,
+        YCO_rush,
+        YCO.ATT_rush,
+        SCR_rush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4569 NAs, replacing 14 vars for 255 rows = 3570 NAs, so should now have 999 NAs
+sum(is.na(QB.Data22))
+```
+
+```{r}
+# to see the 33 that did not match with accuracy data
+QB.Data22 |>
+  filter(is.na(ATT_accuracy)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, COMP, PASS.YDS, 
+    ATT_accuracy
+  )
+# they all 0 Atts
+
+
+# change only the count/total variables to 0
+QB.Data22 <- QB.Data22 |>
+  mutate(
+    ATT_accuracy = replace_na(ATT_accuracy, 0),
+    ACC.ATT_accuracy = replace_na(ACC.ATT_accuracy, 0)
+  )
+```
+
+```{r}
+# had 999 NAs, replacing 2 vars for 33 rows = 66 NAs, so should now have 933 NAs
+sum(is.na(QB.Data22))
+```
+
+```{r}
+# all 33 that did not match with launch data are due to the 0 ATTs previously observed
+# change only the count/total variables to 0
+QB.Data22 <- QB.Data22 |>
+  mutate(
+    across(
+      ends_with("_launch"),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 933 NAs, replacing 14 vars for 33 rows = 462 NAs, so should now have 471 NAs
+sum(is.na(QB.Data22))
+```
+
+```{r}
+# to see the 16 miss pass grades
+QB.Data22 |>
+  filter(is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    PASS.TD, INT, PASS.GRD
+  )
+# they all have 0 ATT, COMP, PASS.YDS, PASS.TD, and INT
+# so they recorded a dropback but never actually attempted a pass
+```
+
+```{r}
+# 33 with 0 pass attempts but only 15 have missing pass grade
+# so 18 0 pass attempt players got a pass grade, why?
+QB.Data22 |>
+  filter(ATT == 0, !is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, SCR, SK,
+    PASS.GRD
+  )
+# all either scrambled or got sack
+```
+
+```{r}
+colSums(is.na(QB.Data22))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(QB.Data22[c("Player.Id", "Week")]))
+# 0
+```
+
+
+## CHECKING DATA TYPES 
+
+```{r}
+str(QB.Data22)
+```
+
+```{r}
+# 7 variables with percents that are character variables
+QB.Data22 <- QB.Data22 |>
+  mutate(
+    across(
+      c(
+        COMP.,
+        P.ATT._accuracy,
+        PLUS._accuracy,
+        ACC._accuracy,
+        CAT.INAC._accuracy,
+        UNC.INAC._accuracy,
+        OTHER._accuracy
+      ),
+      ~ as.numeric(sub("%", "", .x))
+    )
+  )
+
+str(QB.Data22$COMP.)
+str(QB.Data22$P.ATT._accuracy)
+str(QB.Data22$PLUS._accuracy)
+str(QB.Data22$ACC._accuracy)
+str(QB.Data22$CAT.INAC._accuracy)
+str(QB.Data22$UNC.INAC._accuracy)
+str(QB.Data22$OTHER._accuracy)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(QB.Data22)[sapply(QB.Data22, is.character)]
+```
+
+
+## CHECKING STRANGE VALUES 
+
+```{r}
+# check percent variables first
+QB.Data22 |>
+  select(
+    COMP.,
+    P.ATT._accuracy,
+    PLUS._accuracy,
+    ACC._accuracy,
+    CAT.INAC._accuracy,
+    UNC.INAC._accuracy,
+    OTHER._accuracy
+  ) |>
+  summary()
+# other accuracy has a max of 300% for some reason
+
+QB.Data22 |>
+  filter(OTHER._accuracy > 100) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, ATT_accuracy,
+    ACC.ATT_accuracy,
+    OTHER._accuracy
+  )
+# there are 5 players with other accuracy > 100
+# can't seem to tell why, but again I will assume PFF has a reason for doing so
+```
+
+```{r}
+# check impossible negative values
+QB.Data22 |>
+  select(
+    DB,
+    ATT,
+    COMP,
+    PASS.TD,
+    INT,
+    SK,
+    SCR,
+    BP,
+    PBU,
+    TWP,
+    BTT,
+    DP,
+    X1D,
+    ATT_rush,
+    RUN.TD_rush,
+    X1D.RUSH_rush,
+    FUM_rush,
+    FUML_rush,
+    MTF.RUN_rush,
+    SCR_rush,
+    ATT_accuracy,
+    ACC.ATT_accuracy,
+    ATT_launch,
+    I.S.POCKET_launch,
+    O.S.POCKET_launch,
+    Launch.LT_launch,
+    X4..LT_launch,
+    X3.LT_launch,
+    X2.LT_launch,
+    X1.LT_launch,
+    C_launch,
+    X1.RT_launch,
+    X2.RT_launch,
+    X3.RT_launch,
+    X4..RT_launch,
+    Launch.RT_launch
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(QB.Data22,"QB.Data22.csv")
+```
+
+
+# 2021 Data
+
+```{r}
+G6.Launch21 = read.csv("2021 QB/G6_Launch.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Launch21 = read.csv("2021 QB/P4_Launch.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Passing.Stats21 = read.csv("2021 QB/G6_Passing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Passing.Stats21 = read.csv("2021 QB/P4_Passing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Rushing.Stats21 = read.csv("2021 QB/G6_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Rushing.Stats21 = read.csv("2021 QB/P4_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Throw.Accuracy21 = read.csv("2021 QB/G6_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Throw.Accuracy21 = read.csv("2021 QB/P4_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Summary21 = read.csv("2021 QB/G6_Summary.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Summary21 = read.csv("2021 QB/P4_Summary.csv") |>
+    mutate(Conference_Level = "P4")
+```
+
+```{r}
+launch21 <- bind_rows(G6.Launch21, P4.Launch21)
+passing21 <- bind_rows(G6.Passing.Stats21, P4.Passing.Stats21)
+rushing21 <- bind_rows(G6.Rushing.Stats21, P4.Rushing.Stats21)
+accuracy21 <- bind_rows(G6.Throw.Accuracy21, P4.Throw.Accuracy21)
+summary21 <- bind_rows(G6.Summary21, P4.Summary21)
+```
+
+```{r}
+rushing.join21 <- rushing21 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_rush"), 
+    -c(Player.Id, Week)
+  )
+
+accuracy.join21 <- accuracy21 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_accuracy"), 
+    -c(Player.Id, Week)
+  )
+
+launch.join21 <- launch21 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_launch"), 
+    -c(Player.Id, Week)
+  )
+
+ summary.join21 <- summary21 |>
+  select(
+    Player.Id,
+    Week,
+    OFF.GRD
+  )
+```
+
+```{r}
+QB.Data.initial21 <- passing21 |>
+  left_join(
+    rushing.join21,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    accuracy.join21,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    launch.join21,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join21,
+    by = c("Player.Id", "Week")
+  )
+
+QB.Data21 <- QB.Data.initial21 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(QB.Data21))
+colSums(is.na(QB.Data21))
+```
+
+```{r}
+# to see the 264 that did not match with rushing data
+QB.Data21 |>
+  filter(is.na(ATT_rush)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, PASS.YDS, ATT_rush
+  )
+
+
+# are all 264 associated with zero scrambles in the passing data?
+QB.Data21 |>
+  filter(is.na(ATT_rush)) |>
+  count(SCR)
+# all 264 have 0 SCR
+
+
+# change only the count/total variables to 0
+QB.Data21 <- QB.Data21 |>
+  mutate(
+    across(
+      c(
+        KEY_rush,
+        ATT_rush,
+        RUSH.YDS_rush,
+        YPC_rush,
+        RUN.TD_rush,
+        X1D.RUSH_rush,
+        FUM_rush,
+        FUML_rush,
+        MTF.RUN_rush,
+        YBC_rush,
+        YBC.ATT_rush,
+        YCO_rush,
+        YCO.ATT_rush,
+        SCR_rush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4614 NAs, replacing 14 vars for 264 rows = 3696 NAs, so should now have 918 NAs
+sum(is.na(QB.Data21))
+```
+
+```{r}
+# to see the 29 that did not match with accuracy data
+QB.Data21 |>
+  filter(is.na(ATT_accuracy)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, COMP, PASS.YDS, 
+    ATT_accuracy
+  )
+# they all 0 Atts
+
+
+# change only the count/total variables to 0
+QB.Data21 <- QB.Data21 |>
+  mutate(
+    ATT_accuracy = replace_na(ATT_accuracy, 0),
+    ACC.ATT_accuracy = replace_na(ACC.ATT_accuracy, 0)
+  )
+```
+
+```{r}
+# had 918 NAs, replacing 2 vars for 29 rows = 58 NAs, so should now have 860 NAs
+sum(is.na(QB.Data21))
+```
+
+```{r}
+# all 29 that did not match with launch data are due to the 0 ATTs previously observed
+# change only the count/total variables to 0
+QB.Data21 <- QB.Data21 |>
+  mutate(
+    across(
+      ends_with("_launch"),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 860 NAs, replacing 14 vars for 29 rows = 406 NAs, so should now have 454 NAs
+sum(is.na(QB.Data21))
+```
+
+```{r}
+# to see the 15 miss pass grades
+QB.Data21 |>
+  filter(is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    PASS.TD, INT, PASS.GRD
+  )
+# they all have 0 ATT, COMP, PASS.YDS, PASS.TD, and INT
+# so they recorded a dropback but never actually attempted a pass
+```
+
+```{r}
+# 29 with 0 pass attempts but only 15 have missing pass grade
+# so 14 0 pass attempt players got a pass grade, why?
+QB.Data21 |>
+  filter(ATT == 0, !is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, SCR, SK,
+    PASS.GRD
+  )
+# all either scrambled or got sack
+```
+
+```{r}
+colSums(is.na(QB.Data21))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(QB.Data21[c("Player.Id", "Week")]))
+# 0
+```
+
+
+## CHECKING DATA TYPES 
+
+```{r}
+str(QB.Data21)
+```
+
+```{r}
+# 7 variables with percents that are character variables
+QB.Data21 <- QB.Data21 |>
+  mutate(
+    across(
+      c(
+        COMP.,
+        P.ATT._accuracy,
+        PLUS._accuracy,
+        ACC._accuracy,
+        CAT.INAC._accuracy,
+        UNC.INAC._accuracy,
+        OTHER._accuracy
+      ),
+      ~ as.numeric(sub("%", "", .x))
+    )
+  )
+
+str(QB.Data21$COMP.)
+str(QB.Data21$P.ATT._accuracy)
+str(QB.Data21$PLUS._accuracy)
+str(QB.Data21$ACC._accuracy)
+str(QB.Data21$CAT.INAC._accuracy)
+str(QB.Data21$UNC.INAC._accuracy)
+str(QB.Data21$OTHER._accuracy)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(QB.Data21)[sapply(QB.Data21, is.character)]
+```
+
+
+## CHECKING STRANGE VALUES 
+
+```{r}
+# check percent variables first
+QB.Data21 |>
+  select(
+    COMP.,
+    P.ATT._accuracy,
+    PLUS._accuracy,
+    ACC._accuracy,
+    CAT.INAC._accuracy,
+    UNC.INAC._accuracy,
+    OTHER._accuracy
+  ) |>
+  summary()
+# other accuracy has a max of 200% for some reason
+
+QB.Data21 |>
+  filter(OTHER._accuracy > 100) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, ATT_accuracy,
+    ACC.ATT_accuracy,
+    OTHER._accuracy
+  )
+# there are 6 players with other accuracy > 100
+# can't seem to tell why, but again I will assume PFF has a reason for doing so
+```
+
+```{r}
+# check impossible negative values
+QB.Data21 |>
+  select(
+    DB,
+    ATT,
+    COMP,
+    PASS.TD,
+    INT,
+    SK,
+    SCR,
+    BP,
+    PBU,
+    TWP,
+    BTT,
+    DP,
+    X1D,
+    ATT_rush,
+    RUN.TD_rush,
+    X1D.RUSH_rush,
+    FUM_rush,
+    FUML_rush,
+    MTF.RUN_rush,
+    SCR_rush,
+    ATT_accuracy,
+    ACC.ATT_accuracy,
+    ATT_launch,
+    I.S.POCKET_launch,
+    O.S.POCKET_launch,
+    Launch.LT_launch,
+    X4..LT_launch,
+    X3.LT_launch,
+    X2.LT_launch,
+    X1.LT_launch,
+    C_launch,
+    X1.RT_launch,
+    X2.RT_launch,
+    X3.RT_launch,
+    X4..RT_launch,
+    Launch.RT_launch
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(QB.Data21,"QB.Data21.csv")
+```
+
+
+# 2020 Data
+
+```{r}
+G6.Launch20 = read.csv("2020 QB/G6_Launch.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Launch20 = read.csv("2020 QB/P4_Launch.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Passing.Stats20 = read.csv("2020 QB/G6_Passing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Passing.Stats20 = read.csv("2020 QB/P4_Passing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Rushing.Stats20 = read.csv("2020 QB/G6_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Rushing.Stats20 = read.csv("2020 QB/P4_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Throw.Accuracy20 = read.csv("2020 QB/G6_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Throw.Accuracy20 = read.csv("2020 QB/P4_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Summary20 = read.csv("2020 QB/G6_Summary.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Summary20 = read.csv("2020 QB/P4_Summary.csv") |>
+    mutate(Conference_Level = "P4")
+```
+
+```{r}
+launch20 <- bind_rows(G6.Launch20, P4.Launch20)
+passing20 <- bind_rows(G6.Passing.Stats20, P4.Passing.Stats20)
+rushing20 <- bind_rows(G6.Rushing.Stats20, P4.Rushing.Stats20)
+accuracy20 <- bind_rows(G6.Throw.Accuracy20, P4.Throw.Accuracy20)
+summary20 <- bind_rows(G6.Summary20, P4.Summary20)
+```
+
+```{r}
+rushing.join20 <- rushing20 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_rush"), 
+    -c(Player.Id, Week)
+  )
+
+accuracy.join20 <- accuracy20 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_accuracy"), 
+    -c(Player.Id, Week)
+  )
+
+launch.join20 <- launch20 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_launch"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join20 <- summary20 |>
+  select(
+    Player.Id,
+    Week,
+    OFF.GRD
+  )
+```
+
+```{r}
+QB.Data.initial20 <- passing20 |>
+  left_join(
+    rushing.join20,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    accuracy.join20,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    launch.join20,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join20,
+    by = c("Player.Id", "Week")
+  )
+
+QB.Data20 <- QB.Data.initial20 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(QB.Data20))
+colSums(is.na(QB.Data20))
+```
+
+```{r}
+# to see the 156 that did not match with rushing data
+QB.Data20 |>
+  filter(is.na(ATT_rush)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, PASS.YDS, ATT_rush
+  )
+
+
+# are all 156 associated with zero scrambles in the passing data?
+QB.Data20 |>
+  filter(is.na(ATT_rush)) |>
+  count(SCR)
+# all 156 have 0 SCR
+
+
+# change only the count/total variables to 0
+QB.Data20 <- QB.Data20 |>
+  mutate(
+    across(
+      c(
+        KEY_rush,
+        ATT_rush,
+        RUSH.YDS_rush,
+        YPC_rush,
+        RUN.TD_rush,
+        X1D.RUSH_rush,
+        FUM_rush,
+        FUML_rush,
+        MTF.RUN_rush,
+        YBC_rush,
+        YBC.ATT_rush,
+        YCO_rush,
+        YCO.ATT_rush,
+        SCR_rush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 2860 NAs, replacing 14 vars for 156 rows = 2184 NAs, so should now have 676 NAs
+sum(is.na(QB.Data20))
+```
+
+```{r}
+# to see the 23 that did not match with accuracy data
+QB.Data20 |>
+  filter(is.na(ATT_accuracy)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, COMP, PASS.YDS,
+    ATT_accuracy
+  )
+# they all 0 Atts
+
+
+# change only the count/total variables to 0
+QB.Data20 <- QB.Data20 |>
+  mutate(
+    ATT_accuracy = replace_na(ATT_accuracy, 0),
+    ACC.ATT_accuracy = replace_na(ACC.ATT_accuracy, 0)
+  )
+```
+
+```{r}
+# had 676 NAs, replacing 2 vars for 23 rows = 46 NAs, so should now have 630 NAs
+sum(is.na(QB.Data20))
+```
+
+```{r}
+# all 23 that did not match with launch data are due to the 0 ATTs previously observed
+# change only the count/total variables to 0
+QB.Data20 <- QB.Data20 |>
+  mutate(
+    across(
+      ends_with("_launch"),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 630 NAs, replacing 14 vars for 23 rows = 322 NAs, so should now have 308 NAs
+sum(is.na(QB.Data20))
+```
+
+```{r}
+# to see the 10 miss pass grades
+QB.Data20 |>
+  filter(is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    PASS.TD, INT, PASS.GRD
+  )
+# they all have 0 ATT, COMP, PASS.YDS, PASS.TD, and INT
+# so they recorded a dropback but never actually attempted a pass
+```
+
+```{r}
+# 23 with 0 pass attempts but only 14 have missing pass grade
+# so 9 0 pass attempt players got a pass grade, why?
+QB.Data20 |>
+  filter(ATT == 0, !is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, SCR, SK,
+    PASS.GRD
+  )
+# all either scrambled or got sack
+```
+
+```{r}
+colSums(is.na(QB.Data20))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(QB.Data20[c("Player.Id", "Week")]))
+# 0
+```
+
+
+## CHECKING DATA TYPES 
+
+```{r}
+str(QB.Data20)
+```
+
+```{r}
+# 7 variables with percents that are character variables
+QB.Data20 <- QB.Data20 |>
+  mutate(
+    across(
+      c(
+        COMP.,
+        P.ATT._accuracy,
+        PLUS._accuracy,
+        ACC._accuracy,
+        CAT.INAC._accuracy,
+        UNC.INAC._accuracy,
+        OTHER._accuracy
+      ),
+      ~ as.numeric(sub("%", "", .x))
+    )
+  )
+
+str(QB.Data20$COMP.)
+str(QB.Data20$P.ATT._accuracy)
+str(QB.Data20$PLUS._accuracy)
+str(QB.Data20$ACC._accuracy)
+str(QB.Data20$CAT.INAC._accuracy)
+str(QB.Data20$UNC.INAC._accuracy)
+str(QB.Data20$OTHER._accuracy)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(QB.Data20)[sapply(QB.Data20, is.character)]
+```
+
+
+## CHECKING STRANGE VALUES 
+
+```{r}
+# check percent variables first
+QB.Data20 |>
+  select(
+    COMP.,
+    P.ATT._accuracy,
+    PLUS._accuracy,
+    ACC._accuracy,
+    CAT.INAC._accuracy,
+    UNC.INAC._accuracy,
+    OTHER._accuracy
+  ) |>
+  summary()
+# other accuracy has a max of 300% for some reason
+
+QB.Data20 |>
+  filter(OTHER._accuracy > 100) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, ATT_accuracy,
+    ACC.ATT_accuracy,
+    OTHER._accuracy
+  )
+# there are 7 players with other accuracy > 100
+# can't seem to tell why, but again I will assume PFF has a reason for doing so
+```
+
+```{r}
+# check impossible negative values
+QB.Data20 |>
+  select(
+    DB,
+    ATT,
+    COMP,
+    PASS.TD,
+    INT,
+    SK,
+    SCR,
+    BP,
+    PBU,
+    TWP,
+    BTT,
+    DP,
+    X1D,
+    ATT_rush,
+    RUN.TD_rush,
+    X1D.RUSH_rush,
+    FUM_rush,
+    FUML_rush,
+    MTF.RUN_rush,
+    SCR_rush,
+    ATT_accuracy,
+    ACC.ATT_accuracy,
+    ATT_launch,
+    I.S.POCKET_launch,
+    O.S.POCKET_launch,
+    Launch.LT_launch,
+    X4..LT_launch,
+    X3.LT_launch,
+    X2.LT_launch,
+    X1.LT_launch,
+    C_launch,
+    X1.RT_launch,
+    X2.RT_launch,
+    X3.RT_launch,
+    X4..RT_launch,
+    Launch.RT_launch
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(QB.Data20,"QB.Data20.csv")
+```
+
+
+# 2019 Data
+
+```{r}
+G6.Launch19 = read.csv("2019 QB/G6_Launch.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Launch19 = read.csv("2019 QB/P4_Launch.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Passing.Stats19 = read.csv("2019 QB/G6_Passing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Passing.Stats19 = read.csv("2019 QB/P4_Passing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Rushing.Stats19 = read.csv("2019 QB/G6_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Rushing.Stats19 = read.csv("2019 QB/P4_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Throw.Accuracy19 = read.csv("2019 QB/G6_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Throw.Accuracy19 = read.csv("2019 QB/P4_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Summary19 = read.csv("2019 QB/G6_Summary.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Summary19 = read.csv("2019 QB/P4_Summary.csv") |>
+    mutate(Conference_Level = "P4")
+```
+
+```{r}
+launch19 <- bind_rows(G6.Launch19, P4.Launch19)
+passing19 <- bind_rows(G6.Passing.Stats19, P4.Passing.Stats19)
+rushing19 <- bind_rows(G6.Rushing.Stats19, P4.Rushing.Stats19)
+accuracy19 <- bind_rows(G6.Throw.Accuracy19, P4.Throw.Accuracy19)
+summary19 <- bind_rows(G6.Summary19, P4.Summary19)
+```
+
+```{r}
+rushing.join19 <- rushing19 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_rush"), 
+    -c(Player.Id, Week)
+  )
+
+accuracy.join19 <- accuracy19 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_accuracy"), 
+    -c(Player.Id, Week)
+  )
+
+launch.join19 <- launch19 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_launch"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join19 <- summary19 |>
+  select(
+    Player.Id,
+    Week,
+    OFF.GRD
+  )
+```
+
+```{r}
+QB.Data.initial19 <- passing19 |>
+  left_join(
+    rushing.join19,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    accuracy.join19,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    launch.join19,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join19,
+    by = c("Player.Id", "Week")
+  )
+
+QB.Data19 <- QB.Data.initial19 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(QB.Data19))
+colSums(is.na(QB.Data19))
+```
+
+```{r}
+# to see the 245 that did not match with rushing data
+QB.Data19 |>
+  filter(is.na(ATT_rush)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, PASS.YDS, ATT_rush
+  )
+
+
+# are all 245 associated with zero scrambles in the passing data?
+QB.Data19 |>
+  filter(is.na(ATT_rush)) |>
+  count(SCR)
+# all 245 have 0 SCR
+
+
+# change only the count/total variables to 0
+QB.Data19 <- QB.Data19 |>
+  mutate(
+    across(
+      c(
+        KEY_rush,
+        ATT_rush,
+        RUSH.YDS_rush,
+        YPC_rush,
+        RUN.TD_rush,
+        X1D.RUSH_rush,
+        FUM_rush,
+        FUML_rush,
+        MTF.RUN_rush,
+        YBC_rush,
+        YBC.ATT_rush,
+        YCO_rush,
+        YCO.ATT_rush,
+        SCR_rush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4393 NAs, replacing 14 vars for 245 rows = 3430 NAs, so should now have 963 NAs
+sum(is.na(QB.Data19))
+```
+
+```{r}
+# to see the 32 that did not match with accuracy data
+QB.Data19 |>
+  filter(is.na(ATT_accuracy)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, COMP, PASS.YDS,
+    ATT_accuracy
+  )
+# they all 0 Atts
+
+
+# change only the count/total variables to 0
+QB.Data19 <- QB.Data19 |>
+  mutate(
+    ATT_accuracy = replace_na(ATT_accuracy, 0),
+    ACC.ATT_accuracy = replace_na(ACC.ATT_accuracy, 0)
+  )
+```
+
+```{r}
+# had 963 NAs, replacing 2 vars for 32 rows = 64 NAs, so should now have 899 NAs
+sum(is.na(QB.Data19))
+```
+
+```{r}
+# all 32 that did not match with launch data are due to the 0 ATTs previously observed
+# change only the count/total variables to 0
+QB.Data19 <- QB.Data19 |>
+  mutate(
+    across(
+      ends_with("_launch"),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 899 NAs, replacing 14 vars for 32 rows = 448 NAs, so should now have 451 NAs
+sum(is.na(QB.Data19))
+```
+
+```{r}
+# to see the 14 miss pass grades
+QB.Data19 |>
+  filter(is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    PASS.TD, INT, PASS.GRD
+  )
+# they all have 0 ATT, COMP, PASS.YDS, PASS.TD, and INT
+# so they recorded a dropback but never actually attempted a pass
+```
+
+```{r}
+# 32 with 0 pass attempts but only 14 have missing pass grade
+# so 18 0 pass attempt players got a pass grade, why?
+QB.Data19 |>
+  filter(ATT == 0, !is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, SCR, SK,
+    PASS.GRD
+  )
+# most either scrambled or got sack
+
+# but 2 guys, Kaylan Wiggins and Tyrrell Pigrome, didn't do either
+QB.Data19 |>
+  filter(
+    Name == c("Kaylan Wiggins"),
+    Week == "Wk. 9"
+  ) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    SK, SCR, BP, PBU, TWP, BTT, DP,
+    PASS.GRD
+  )
+
+QB.Data19 |>
+  filter(
+    Name == c("Tyrrell Pigrome"),
+    Week == "Wk. 3"
+  ) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    SK, SCR, BP, PBU, TWP, BTT, DP,
+    PASS.GRD
+  )
+# still not sure as to why they received a grade but I wil assume PFF has a reason for doing so
+```
+
+```{r}
+colSums(is.na(QB.Data19))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(QB.Data19[c("Player.Id", "Week")]))
+# 0
+```
+
+
+## CHECKING DATA TYPES 
+
+```{r}
+str(QB.Data19)
+```
+
+```{r}
+# 7 variables with percents that are character variables
+QB.Data19 <- QB.Data19 |>
+  mutate(
+    across(
+      c(
+        COMP.,
+        P.ATT._accuracy,
+        PLUS._accuracy,
+        ACC._accuracy,
+        CAT.INAC._accuracy,
+        UNC.INAC._accuracy,
+        OTHER._accuracy
+      ),
+      ~ as.numeric(sub("%", "", .x))
+    )
+  )
+
+str(QB.Data19$COMP.)
+str(QB.Data19$P.ATT._accuracy)
+str(QB.Data19$PLUS._accuracy)
+str(QB.Data19$ACC._accuracy)
+str(QB.Data19$CAT.INAC._accuracy)
+str(QB.Data19$UNC.INAC._accuracy)
+str(QB.Data19$OTHER._accuracy)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(QB.Data19)[sapply(QB.Data19, is.character)]
+```
+
+
+## CHECKING STRANGE VALUES 
+
+```{r}
+# check percent variables first
+QB.Data19 |>
+  select(
+    COMP.,
+    P.ATT._accuracy,
+    PLUS._accuracy,
+    ACC._accuracy,
+    CAT.INAC._accuracy,
+    UNC.INAC._accuracy,
+    OTHER._accuracy
+  ) |>
+  summary()
+# other accuracy has a max of 300% for some reason
+
+QB.Data19 |>
+  filter(OTHER._accuracy > 100) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, ATT_accuracy,
+    ACC.ATT_accuracy,
+    OTHER._accuracy
+  )
+# there are 7 players with other accuracy > 100
+# can't seem to tell why, but again I will assume PFF has a reason for doing so
+```
+
+```{r}
+# check impossible negative values
+QB.Data19 |>
+  select(
+    DB,
+    ATT,
+    COMP,
+    PASS.TD,
+    INT,
+    SK,
+    SCR,
+    BP,
+    PBU,
+    TWP,
+    BTT,
+    DP,
+    X1D,
+    ATT_rush,
+    RUN.TD_rush,
+    X1D.RUSH_rush,
+    FUM_rush,
+    FUML_rush,
+    MTF.RUN_rush,
+    SCR_rush,
+    ATT_accuracy,
+    ACC.ATT_accuracy,
+    ATT_launch,
+    I.S.POCKET_launch,
+    O.S.POCKET_launch,
+    Launch.LT_launch,
+    X4..LT_launch,
+    X3.LT_launch,
+    X2.LT_launch,
+    X1.LT_launch,
+    C_launch,
+    X1.RT_launch,
+    X2.RT_launch,
+    X3.RT_launch,
+    X4..RT_launch,
+    Launch.RT_launch
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(QB.Data19,"QB.Data19.csv")
+```
+
+
+
+# 2018 Data
+
+```{r}
+G6.Launch18 = read.csv("2018 QB/G6_Launch.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Launch18 = read.csv("2018 QB/P4_Launch.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Passing.Stats18 = read.csv("2018 QB/G6_Passing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Passing.Stats18 = read.csv("2018 QB/P4_Passing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Rushing.Stats18 = read.csv("2018 QB/G6_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Rushing.Stats18 = read.csv("2018 QB/P4_Rushing_Stats.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Throw.Accuracy18 = read.csv("2018 QB/G6_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Throw.Accuracy18 = read.csv("2018 QB/P4_Throw_Accuracy.csv") |>
+    mutate(Conference_Level = "P4")
+
+G6.Summary18 = read.csv("2018 QB/G6_Summary.csv") |>
+    mutate(Conference_Level = "G6")
+P4.Summary18 = read.csv("2018 QB/P4_Summary.csv") |>
+    mutate(Conference_Level = "P4")
+```
+
+```{r}
+launch18 <- bind_rows(G6.Launch18, P4.Launch18)
+passing18 <- bind_rows(G6.Passing.Stats18, P4.Passing.Stats18)
+rushing18 <- bind_rows(G6.Rushing.Stats18, P4.Rushing.Stats18)
+accuracy18 <- bind_rows(G6.Throw.Accuracy18, P4.Throw.Accuracy18)
+summary18 <- bind_rows(G6.Summary18, P4.Summary18)
+```
+
+```{r}
+rushing.join18 <- rushing18 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_rush"), 
+    -c(Player.Id, Week)
+  )
+
+accuracy.join18 <- accuracy18 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_accuracy"), 
+    -c(Player.Id, Week)
+  )
+
+launch.join18 <- launch18 |>
+  select(
+    -Rank, 
+    -Player.GSIS, 
+    -Player.College.GSIS, 
+    -Player.Sportradar.Id,
+    -Name, 
+    -Team, 
+    -X., 
+    -POS, 
+    -Opp, 
+    -Conference_Level
+  ) |>
+  rename_with(
+    ~ paste0(.x, "_launch"), 
+    -c(Player.Id, Week)
+  )
+
+summary.join18 <- summary18 |>
+  select(
+    Player.Id,
+    Week,
+    OFF.GRD
+  )
+```
+
+```{r}
+QB.Data.initial18 <- passing18 |>
+  left_join(
+    rushing.join18,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    accuracy.join18,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    launch.join18,
+    by = c("Player.Id", "Week")
+  ) |>
+  left_join(
+    summary.join18,
+    by = c("Player.Id", "Week")
+  )
+
+QB.Data18 <- QB.Data.initial18 |>
+  select(
+    -Rank,
+    -Player.GSIS,
+    -Player.College.GSIS,
+    -Player.Sportradar.Id,
+  ) |>
+  rename(Jersey.Number = X.)
+```
+
+
+## CHECKING NA's
+
+```{r}
+sum(is.na(QB.Data18))
+colSums(is.na(QB.Data18))
+```
+
+```{r}
+# to see the 255 that did not match with rushing data
+QB.Data18 |>
+  filter(is.na(ATT_rush)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, PASS.YDS, ATT_rush
+  )
+
+
+# are all 255 associated with zero scrambles in the passing data?
+QB.Data18 |>
+  filter(is.na(ATT_rush)) |>
+  count(SCR)
+# all 255 have 0 SCR
+
+
+# change only the count/total variables to 0
+QB.Data18 <- QB.Data18 |>
+  mutate(
+    across(
+      c(
+        KEY_rush,
+        ATT_rush,
+        RUSH.YDS_rush,
+        YPC_rush,
+        RUN.TD_rush,
+        X1D.RUSH_rush,
+        FUM_rush,
+        FUML_rush,
+        MTF.RUN_rush,
+        YBC_rush,
+        YBC.ATT_rush,
+        YCO_rush,
+        YCO.ATT_rush,
+        SCR_rush
+      ),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 4417 NAs, replacing 14 vars for 255 rows = 3570 NAs, so should now have 847 NAs
+sum(is.na(QB.Data18))
+```
+
+```{r}
+# to see the 26 that did not match with accuracy data
+QB.Data18 |>
+  filter(is.na(ATT_accuracy)) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, COMP, PASS.YDS,
+    ATT_accuracy
+  )
+# they all 0 Atts
+
+
+# change only the count/total variables to 0
+QB.Data18 <- QB.Data18 |>
+  mutate(
+    ATT_accuracy = replace_na(ATT_accuracy, 0),
+    ACC.ATT_accuracy = replace_na(ACC.ATT_accuracy, 0)
+  )
+```
+
+```{r}
+# had 847 NAs, replacing 2 vars for 26 rows = 52 NAs, so should now have 795 NAs
+sum(is.na(QB.Data18))
+```
+
+```{r}
+# all 26 that did not match with launch data are due to the 0 ATTs previously observed
+# change only the count/total variables to 0
+QB.Data18 <- QB.Data18 |>
+  mutate(
+    across(
+      ends_with("_launch"),
+      ~ replace_na(.x, 0)
+    )
+  )
+```
+
+```{r}
+# had 795 NAs, replacing 14 vars for 26 rows = 364 NAs, so should now have 431 NAs
+sum(is.na(QB.Data18))
+```
+
+```{r}
+# to see the 16 miss pass grades
+QB.Data18 |>
+  filter(is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    PASS.TD, INT, PASS.GRD
+  )
+# they all have 0 ATT, COMP, PASS.YDS, PASS.TD, and INT
+# so they recorded a dropback but never actually attempted a pass
+```
+
+```{r}
+# 26 with 0 pass attempts but only 16 have missing pass grade
+# so 10 0 pass attempt players got a pass grade, why?
+QB.Data18 |>
+  filter(ATT == 0, !is.na(PASS.GRD)) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, SCR, SK,
+    PASS.GRD
+  )
+# most either scrambled or got sack
+
+# but 1 guy, Hasaan Klugh, didn't do either
+QB.Data18 |>
+  filter(
+    Name == c("Hasaan Klugh"),
+    Week == "Wk. 9"
+  ) |>
+  select(
+    Name, Team, Week, Opp,
+    DB, ATT, COMP, PASS.YDS,
+    SK, SCR, BP, PBU, TWP, BTT, DP,
+    PASS.GRD
+  )
+# still not sure as to why they received a grade but I wil assume PFF has a reason for doing so
+```
+
+```{r}
+colSums(is.na(QB.Data18))
+# remaining NAs are the ones intentionally not changed to 0
+```
+
+
+## CHECKING DUPLICATES
+
+```{r}
+sum(duplicated(QB.Data18[c("Player.Id", "Week")]))
+# 0
+```
+
+
+## CHECKING DATA TYPES 
+
+```{r}
+str(QB.Data18)
+```
+
+```{r}
+# 7 variables with percents that are character variables
+QB.Data18 <- QB.Data18 |>
+  mutate(
+    across(
+      c(
+        COMP.,
+        P.ATT._accuracy,
+        PLUS._accuracy,
+        ACC._accuracy,
+        CAT.INAC._accuracy,
+        UNC.INAC._accuracy,
+        OTHER._accuracy
+      ),
+      ~ as.numeric(sub("%", "", .x))
+    )
+  )
+
+str(QB.Data18$COMP.)
+str(QB.Data18$P.ATT._accuracy)
+str(QB.Data18$PLUS._accuracy)
+str(QB.Data18$ACC._accuracy)
+str(QB.Data18$CAT.INAC._accuracy)
+str(QB.Data18$UNC.INAC._accuracy)
+str(QB.Data18$OTHER._accuracy)
+```
+
+```{r}
+# to check character variables should actually be characters
+names(QB.Data18)[sapply(QB.Data18, is.character)]
+```
+
+
+## CHECKING STRANGE VALUES 
+
+```{r}
+# check percent variables first
+QB.Data18 |>
+  select(
+    COMP.,
+    P.ATT._accuracy,
+    PLUS._accuracy,
+    ACC._accuracy,
+    CAT.INAC._accuracy,
+    UNC.INAC._accuracy,
+    OTHER._accuracy
+  ) |>
+  summary()
+# other accuracy has a max of 300% for some reason
+
+QB.Data18 |>
+  filter(OTHER._accuracy > 100) |>
+  select(
+    Name, Team, Week, Opp,
+    ATT, ATT_accuracy,
+    ACC.ATT_accuracy,
+    OTHER._accuracy
+  )
+# there are 9 players with other accuracy > 100
+# can't seem to tell why, but again I will assume PFF has a reason for doing so
+```
+
+```{r}
+# check impossible negative values
+QB.Data18 |>
+  select(
+    DB,
+    ATT,
+    COMP,
+    PASS.TD,
+    INT,
+    SK,
+    SCR,
+    BP,
+    PBU,
+    TWP,
+    BTT,
+    DP,
+    X1D,
+    ATT_rush,
+    RUN.TD_rush,
+    X1D.RUSH_rush,
+    FUM_rush,
+    FUML_rush,
+    MTF.RUN_rush,
+    SCR_rush,
+    ATT_accuracy,
+    ACC.ATT_accuracy,
+    ATT_launch,
+    I.S.POCKET_launch,
+    O.S.POCKET_launch,
+    Launch.LT_launch,
+    X4..LT_launch,
+    X3.LT_launch,
+    X2.LT_launch,
+    X1.LT_launch,
+    C_launch,
+    X1.RT_launch,
+    X2.RT_launch,
+    X3.RT_launch,
+    X4..RT_launch,
+    Launch.RT_launch
+  ) |>
+  summarise(
+    across(
+      everything(),
+      ~ min(.x, na.rm = TRUE)
+    )
+  )
+# every min is 0 or more
+```
+
+```{r}
+write.csv(QB.Data18,"QB.Data18.csv")
+```
+
+
+
+
+
+```{r}
+df25 <- read.csv("QB.Data25.csv") |>
+  mutate(Season = 2025) |>
+  select(-X)
+df24 <- read.csv("QB.Data24.csv") |>
+  mutate(Season = 2024) |>
+  select(-X)
+df23 <- read.csv("QB.Data23.csv") |>
+  mutate(Season = 2023) |>
+  select(-X)
+df22 <- read.csv("QB.Data22.csv") |>
+  mutate(Season = 2022) |>
+  select(-X)
+df21 <- read.csv("QB.Data21.csv") |>
+  mutate(Season = 2021) |>
+  select(-X)
+df20 <- read.csv("QB.Data20.csv") |>
+  mutate(Season = 2020) |>
+  select(-X)
+df19 <- read.csv("QB.Data19.csv") |>
+  mutate(Season = 2019) |>
+  select(-X)
+df18 <- read.csv("QB.Data18.csv") |>
+  mutate(Season = 2018) |>
+  select(-X)
+```
+
+```{r}
+dim(df25)[1] + dim(df24)[1] + dim(df23)[1] + dim(df22)[1] + dim(df21)[1] + dim(df20)[1] + dim(df19)[1] + dim(df18)[1]
+```
+
+```{r}
+dim(df25)
+dim(df24)
+dim(df23)
+dim(df22)
+dim(df21)
+dim(df20)
+dim(df19)
+dim(df18)
+```
+
+# FINAL DATASET
+
+```{r}
+QB.Data <- bind_rows(
+  df25,
+  df24,
+  df23,
+  df22,
+  df21,
+  df20,
+  df19,
+  df18
+)
+
+dim(QB.Data)
+```
+
+```{r}
+names(QB.Data)
+```
+
+```{r}
+write.csv(QB.Data,"QB.Data.csv", row.names = FALSE)
+```
+
