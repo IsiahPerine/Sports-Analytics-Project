@@ -1,0 +1,2059 @@
+---
+title: "QB and ED Modeling"
+author: "Isiah Perine"
+format: 
+  html:
+    toc: true
+    embed-resources: true
+editor: visual
+---
+
+```{r}
+#| message: false
+#| warning: false
+
+Sys.setenv(RETICULATE_PYTHON = "/Users/isiahperine/.virtualenvs/r-tabpfn/bin/python")
+
+library(tidyverse)
+library(tictoc)
+
+library(tidymodels)
+library(glmnet)
+library(embed)
+library(future)
+library(finetune)
+library(workflowsets)
+library(hardhat)
+
+library(ggplot2)
+
+reticulate::import("tabpfn")
+tabpfn::tabpfn_initialize()
+library(tabpfn)
+library(probably)
+library(ranger)
+library(modeldata)
+
+library(stacks)
+
+library(ptLasso)
+```
+
+# QB
+
+```{r}
+QB.Data <- read.csv("QB.Data.csv")
+```
+
+## Data Dictionary
+
+PLAYER.ID: ID
+
+NAME: Name of Player
+
+TEAM: Name of Team
+
+JERSEY.NUMBER: Number Worn On Jersey
+
+POSITION: Position
+
+WEEK: Week
+
+OPPONENT: Name of Opponent Team
+
+***PASS.GRD: Passing Grade***
+
+***KEY.PASS: Key Plays Passing (any plays positively graded, negatively graded, or at the point of attack)***
+
+DROPBACKS: Dropbacks
+
+ATTEMPTS.PASS: Passing Attempts
+
+COMPLETIONS: Completions
+
+COMPLETION.PERCENTAGE: Completion %
+
+PASS.YARDS: Passing Yards
+
+PASS.YARDS.PER.ATTEMPT: Passing Yards per Attempt
+
+PASS.TOUCHDOWNS: Passing Touchdowns
+
+INTERCEPTIONS: Interceptions Thrown
+
+SACKS: Times Sacked
+
+SCRAMBLES: Scrambles
+
+AVERAGE.TIME.THROW: Average Time to Throw A Pass
+
+BATTED.PASSES: Batted Passes Thrown
+
+PASSES.BROKEN.UP: Passes Broken Up Thrown
+
+***TURNOVER.WORTHY.PLAYS: Turnover Worthy Plays (any play where the QB receives a -1 or worse on a play)***
+
+***BIG.TIME.THROWS: Big Time Throws (any throw graded 1 or higher)***
+
+DROPPED.PASSES: Dropped Passes Thrown
+
+NFL.PASSER.RATING: NFL Passer Rating
+
+PASS.FIRST.DOWNS: Passing First Downs
+
+CONFERENCE.LEVEL: Conference Level (either P4 or G6)
+
+***RUSH.GRADE: Rushing Grade***
+
+***KEY.RUSH: Key Plays Rushing (any plays positively graded, negatively graded, or at the point of attack)***
+
+ATTEMPTS.RUSH: Rushing Attempts
+
+RUSH.YARDS: Rushing Yards
+
+RUSH.YARDS.PER.ATTEMPT: Rushing Yards per Attempt
+
+RUSH.TOUCHODWNS: Rushing Touchdowns
+
+RUSH.FIRST.DOWNS: Rushing First Downs
+
+FUMBLES: Fumbles
+
+FUMBLES.LOST: Fumbles Lost
+
+MISSED.TACKLES.FORCED: Missed Tackles Forced on Runs
+
+RUSH.YARDS.BEFORE.CONTACT: Rushing Yards Before Contact
+
+RUSH.YARDS.BEFORE.CONTACT.PER.ATTEMPT: Rushing Yards Before Contact per Attempt
+
+RUSH.YARDS.AFTER.CONTACT: Rushing Yards After Contact
+
+RUSH.YARDS.AFTER.CONTACT.PER.ATTEMPT: Rushing Yards After Contact per Attempt
+
+**SCR_rush: Scrambles \### REPEATING VARIABLE \###**
+
+***ATT_accuracy: Passing Attempts*** **\### REPEATING VARIABLE \###**
+
+ATTEMPS.PASS.PERCENTAGE: Percentage of Passing Attempts Column Total
+
+ATTEMPTS.ACCURACY: Accuracy Attempts
+
+ACCURATE.PLUS.THROWS.PERCENTAGE: Accurate Plus Throws % (ball location accurate or away from coverage)
+
+ACCURACY.PERCENTAGE: Accuracy % (ball location accurate, frame, away from coverage)
+
+CATCHABLE.INACCURATE.PERCENTAGE: Catchable Inaccurate % (high, low, front, back; % of ACC.ATT)
+
+UNCATCHABLE.INACCURATE.PERCENTAGE: Uncatchable passes thrown / Accuracy Attempts
+
+OTHER.PERCENTAGE: Other %
+
+***ATT_launch: Passing Attempts*** **\### REPEATING VARIABLE \###**
+
+INSIDE.POCKET.LAUNCH: Launchpoint Inside of the Pocket
+
+OUTSIDE.POCKET.LAUNCH: Launchpoint Outside of the Pocket
+
+LEFT.LAUNCH: Launchpoint to the Left
+
+LEFT.LAUNCH.FOUR: Launchpoint 4+ Yards to the Left
+
+LEFT.LAUNCH.THREE: Launchpoint 3 Yards to the Left
+
+LEFT.LAUNCH.TWO: Launchpoint 2 Yards to the Left
+
+LEFT.LAUNCH.ONE: Launchpoint 1 Yards to the Left
+
+CENTER.LAUNCH: Launchpoint Behind the Center
+
+RIGHT.LAUNCH.ONE: Launchpoint 1 Yards to the Right
+
+RIGHT.LAUNCH.TWO: Launchpoint 2 Yards to the Right
+
+RIGHT.LAUNCH.THREE: Launchpoint 3 Yards to the Right
+
+RIGHT.LAUNCH.FOUR: Launchpoint 4+ Yards to the Right
+
+RIGHT.LAUNCH: Launchpoint to the Right
+
+OFFENSE.GRADE: Offensive Grade
+
+SEASON: Year of Season
+
+LOCATION: Game Played Location (at home, or away)
+
+## Data Manipulation
+
+```{r}
+QBclean <- QB.Data |>
+  mutate(
+    Week = as.numeric(str_remove(Week, "Wk\\. ")), # correcting Week
+    LOCATION = case_when(                          # creating Location
+      str_detect(Opp, "^vs") ~ "Home",
+      str_detect(Opp, "^@") ~ "Away"),
+    LOCATION = factor(LOCATION, levels = c("Home", "Away")),  # making Location a factor
+    Opp = str_remove(Opp, "^(vs|@)\\s*")) |> # remove 'vs' and '@' from Opp
+  rename(
+    PLAYER.ID = Player.Id,
+    NAME = Name,
+    TEAM = Team,
+    JERSEY.NUMBER = Jersey.Number,
+    POSITION = POS,
+    WEEK = Week,
+    OPPONENT = Opp,
+    PASS.GRADE = PASS.GRD,
+    KEY.PASS = KEY,
+    DROPBACKS = DB,
+    ATTEMPTS.PASS = ATT,
+    COMPLETIONS = COMP,
+    COMPLETION.PERCENTAGE = COMP.,
+    PASS.YARDS = PASS.YDS,
+    PASS.YARDS.PER.ATTEMPT = PASS.YPA,
+    PASS.TOUCHDOWNS = PASS.TD,
+    INTERCEPTIONS = INT,
+    SACKS = SK,
+    SCRAMBLES = SCR,
+    AVERAGE.TIME.THROW = avgTTT,
+    BATTED.PASSES = BP,
+    PASSES.BROKEN.UP = PBU,
+    TURNOVER.WORTHY.PLAYS = TWP,
+    BIG.TIME.THROWS = BTT,
+    DROPPED.PASSES = DP,
+    NFL.PASSER.RATING = RTG,
+    PASS.FIRST.DOWNS = X1D,
+    CONFERENCE.LEVEL = Conference_Level,
+    RUSH.GRADE = RUSH.GRD_rush,
+    KEY.RUSH = KEY_rush,
+    ATTEMPTS.RUSH = ATT_rush,
+    RUSH.YARDS = RUSH.YDS_rush,
+    RUSH.YARDS.PER.ATTEMPT = YPC_rush,
+    RUSH.TOUCHDOWNS = RUN.TD_rush,
+    RUSH.FIRST.DOWNS = X1D.RUSH_rush,
+    FUMBLES = FUM_rush,
+    FUMBLES.LOST = FUML_rush,
+    MISSED.TACKLES.FORCED = MTF.RUN_rush,
+    RUSH.YARDS.BEFORE.CONTACT = YBC_rush,
+    RUSH.YARDS.BEFORE.CONTACT.PER.ATTEMPT = YBC.ATT_rush,
+    RUSH.YARDS.AFTER.CONTACT = YCO_rush,
+    RUSH.YARDS.AFTER.CONTACT.PER.ATTEMPT = YCO.ATT_rush,
+    ATTEMPS.PASS.PERCENTAGE = P.ATT._accuracy,
+    ATTEMPTS.ACCURACY = ACC.ATT_accuracy,
+    ACCURATE.PLUS.THROWS.PERCENTAGE = PLUS._accuracy,
+    ACCURACY.PERCENTAGE = ACC._accuracy,
+    CATCHABLE.INACCURATE.PERCENTAGE = CAT.INAC._accuracy,
+    UNCATCHABLE.INACCURATE.PERCENTAGE = UNC.INAC._accuracy,
+    OTHER.PERCENTAGE = OTHER._accuracy,
+    INSIDE.POCKET.LAUNCH = I.S.POCKET_launch,
+    OUTSIDE.POCKET.LAUNCH = O.S.POCKET_launch,
+    LEFT.LAUNCH = Launch.LT_launch,
+    LEFT.LAUNCH.FOUR = X4..LT_launch,
+    LEFT.LAUNCH.THREE = X3.LT_launch,
+    LEFT.LAUNCH.TWO = X2.LT_launch,
+    LEFT.LAUNCH.ONE = X1.LT_launch,
+    CENTER.LAUNCH = C_launch,
+    RIGHT.LAUNCH.ONE = X1.RT_launch,
+    RIGHT.LAUNCH.TWO = X2.RT_launch,
+    RIGHT.LAUNCH.THREE = X3.RT_launch,
+    RIGHT.LAUNCH.FOUR = X4..RT_launch,
+    RIGHT.LAUNCH = Launch.RT_launch,
+    OFFENSE.GRADE = OFF.GRD,
+    SEASON = Season) |>
+  select(-SCR_rush, -ATT_accuracy, -ATT_launch, # essentially repeated variables
+         -TURNOVER.WORTHY.PLAYS, -BIG.TIME.THROWS, -KEY.PASS, -KEY.RUSH, -ATTEMPS.PASS.PERCENTAGE, -ATTEMPTS.ACCURACY, -ACCURATE.PLUS.THROWS.PERCENTAGE, -ACCURACY.PERCENTAGE, -CATCHABLE.INACCURATE.PERCENTAGE, -UNCATCHABLE.INACCURATE.PERCENTAGE, -OTHER.PERCENTAGE, -INSIDE.POCKET.LAUNCH, -OUTSIDE.POCKET.LAUNCH, -LEFT.LAUNCH, -LEFT.LAUNCH.FOUR, -LEFT.LAUNCH.THREE, -LEFT.LAUNCH.TWO, -LEFT.LAUNCH.ONE, -CENTER.LAUNCH, -RIGHT.LAUNCH.ONE, -RIGHT.LAUNCH.TWO, -RIGHT.LAUNCH.THREE, -RIGHT.LAUNCH.FOUR, -RIGHT.LAUNCH) |> # involve PFF grading
+  filter(ATTEMPTS.PASS >= 10) # filtering to players with at least 10 passing attempts
+```
+
+```{r}
+sum(is.na(QBclean))
+```
+
+```{r}
+# which variables have missing values?
+colSums(is.na(QBclean))[colSums(is.na(QBclean)) > 0]
+```
+
+The 554 missing **RUSH.GRADE** observations will not matter for modeling since **RUSH.GRADE** will be excluded from modeling. Including grades created by PFF would negate the entire point of this project (similar reasoning for removing **TURNOVER.WORTHY.PLAYS**, **BIG.TIME.THROWS, KEY.PASS** and **KEY.RUSH**).
+
+## Train/Test Split
+
+```{r}
+# splitting the data temporally
+qb_split <- make_splits(
+  QBclean |> filter(SEASON < 2025),
+  QBclean |> filter(SEASON == 2025))
+
+qb_tidy_train <- training(qb_split)
+qb_tidy_test <- testing(qb_split)
+```
+
+## Pre-Processing
+
+```{r}
+# creating recipe
+qb_rec1 <- recipe(OFFENSE.GRADE ~ ., data = qb_tidy_train) |> 
+  update_role(PLAYER.ID, NAME, TEAM, JERSEY.NUMBER, POSITION, WEEK, OPPONENT, PASS.GRADE, CONFERENCE.LEVEL, RUSH.GRADE, SEASON, LOCATION, new_role = "id variable") |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors()) |> 
+  step_lincomb(all_numeric_predictors()) |>
+  step_corr(all_numeric_predictors())
+
+qb_rec2 <- recipe(OFFENSE.GRADE ~ ., data = qb_tidy_train) |> 
+  update_role(PLAYER.ID, NAME, TEAM, JERSEY.NUMBER, POSITION, WEEK, OPPONENT, PASS.GRADE, CONFERENCE.LEVEL, RUSH.GRADE, SEASON, LOCATION, new_role = "id variable") |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors()) |> 
+  step_lincomb(all_numeric_predictors()) 
+```
+
+```{r}
+# lists the steps
+qb_rec1_prep <- prep(qb_rec1)
+tidy(qb_rec1_prep)
+```
+
+```{r}
+# number of columns after each step\
+tibble(
+  stop_at = 1:4,
+  step = tidy(qb_rec1_prep)$type,
+  n_columns = map_int(1:4, ~ ncol(bake(qb_rec1_prep, new_data = qb_tidy_train, stop_at = .x)))
+)
+```
+
+***Step_lincomb() removed nothing. I think there should have been some removed. For instance, the variables using per attempt like PASS.YARDS.PER.ATTEMPT.***
+
+```{r}
+# columns removed by step_corr (step 4)
+tidy(qb_rec1_prep, number = 4)
+```
+
+***Why would COMPLETIONS and DROPBACKS be getting removed?***
+
+## Re-Sampling Procedure
+
+```{r}
+# repeated 10-fold cross validation
+qb_kfolds <- vfold_cv(qb_tidy_train, v = 10, repeats = 3, strata = "OFFENSE.GRADE")
+
+# needed for stacking
+race_ctrl <- control_race(save_pred = TRUE, save_workflow = TRUE, verbose_elim = TRUE)
+```
+
+## Modeling
+
+### Base Model
+
+#### Workflow
+
+```{r}
+qb_lm <- linear_reg() |> 
+  set_mode("regression") |>
+  set_engine("lm")
+```
+
+```{r}
+# specify modeling procedure
+qb_wf_lm <- workflow() |> 
+  add_recipe(qb_rec1) |> 
+  add_model(qb_lm)
+```
+
+```{r}
+# perform repeated 10-fold cross-validation
+set.seed(6341)
+
+qb_cv_results <- fit_resamples(
+  qb_wf_lm,
+  resamples = qb_kfolds,
+  metrics = metric_set(rmse, mae),
+  control = control_resamples(save_pred = TRUE)
+)
+```
+
+```{r}
+# cross-validation RMSE and MAE
+collect_metrics(qb_cv_results)
+```
+
+```{r}
+# fit final model on training data
+qb_final_fit <- fit(qb_wf_lm, data = qb_tidy_train)
+```
+
+```{r}
+# extract coefficient estimates
+qb_coefficients <- qb_final_fit |>
+  extract_fit_parsnip() |>
+  tidy()
+
+qb_coefficients
+```
+
+```{r}
+# sort coefficients by statistical significance
+qb_coefficients |>
+  arrange(p.value) |>
+  select(-statistic)
+```
+
+#### Evaluate Train Set
+
+```{r}
+# generate training predictions
+qb_train_predictions <- predict(qb_final_fit, new_data = qb_tidy_train)
+```
+
+```{r}
+# add offense grades
+qb_train_predictions <- qb_train_predictions |>
+  mutate(OFFENSE.GRADE = qb_tidy_train$OFFENSE.GRADE)
+```
+
+```{r}
+# training RMSE and MAE
+qb_train_metrics <- qb_train_predictions |>
+  metrics(truth = OFFENSE.GRADE, estimate = .pred) |>
+  filter(.metric %in% c("rmse", "mae"))
+
+qb_train_metrics
+```
+
+#### Evaluate Test Set
+
+```{r}
+# generate testing predictions
+qb_test_predictions <- predict(qb_final_fit, new_data = qb_tidy_test)
+```
+
+```{r}
+# add offense grades
+qb_test_predictions <- qb_test_predictions |>
+  mutate(OFFENSE.GRADE = qb_tidy_test$OFFENSE.GRADE)
+```
+
+```{r}
+# testing RMSE and MAE
+qb_test_metrics <- qb_test_predictions |>
+  metrics(truth = OFFENSE.GRADE, estimate = .pred) |>
+  filter(.metric %in% c("rmse", "mae"))
+
+qb_test_metrics
+```
+
+#### Model Performance
+
+```{r}
+# compare model performance
+qb_model_comparison <- bind_rows(
+  qb_train_metrics |> mutate(Dataset = "Training"),
+  qb_test_metrics |> mutate(Dataset = "Testing")) |>
+  select(Dataset, .metric, .estimate) |>
+  pivot_wider(names_from = .metric, values_from = .estimate)
+
+qb_model_comparison
+```
+
+### Linear Regression/Penalized Regression/Random Forests
+
+#### Workflow Sets
+
+```{r}
+qb_lm <- linear_reg() |> 
+  set_mode("regression") |>
+  set_engine("lm")
+
+qb_glmnet <- linear_reg(penalty = tune(), mixture = tune()) |> 
+  set_mode("regression") |>
+  set_engine("glmnet")
+
+qb_rf <- rand_forest(trees = 100, mtry = tune(), min_n = tune()) |>
+  set_mode("regression") |>
+  set_engine("ranger", seed = 6341)
+
+# 2 recipes x 3 models = 6 workflows
+qb_set <- workflow_set(
+  preproc = list(rec1 = qb_rec1, rec2 = qb_rec2),
+  models = list(lm = qb_lm, glmnet = qb_glmnet, rf = qb_rf),
+  cross = TRUE
+)
+
+# different models need different grids
+qb_glmnet_grid <- extract_parameter_set_dials(qb_glmnet) |>
+  grid_space_filling(size = 10, type = "latin_hypercube")
+
+qb_set <- qb_set |>
+  option_add(grid = qb_glmnet_grid, id = "rec1_glmnet") |>
+  option_add(grid = qb_glmnet_grid, id = "rec2_glmnet") |>
+  option_add(grid = 10, id = "rec1_rf") |>
+  option_add(grid = 10, id = "rec2_rf")
+
+qb_set
+```
+
+```{r, eval = FALSE}
+# tuning every workflow
+# qb_metrics <- metric_set(rmse, mae)
+# 
+# plan("multisession", workers = 3)
+# 
+# tic()
+# qb_set_res <- qb_set |>
+#   workflow_map(
+#    "tune_grid",
+#     resamples = qb_kfolds,
+#     metrics = qb_metrics,
+#     control = race_ctrl,
+#     seed = 6341,
+#     verbose = TRUE
+#   )
+# toc()
+# 
+# plan(sequential)
+# 
+# saveRDS(qb_set_res, "qb_set_res.rds")
+
+# 45 mins
+```
+
+```{r}
+# redefine metrics and read in models
+qb_metrics <- metric_set(rmse, mae)
+
+qb_set_res = readRDS("qb_set_res.rds")
+```
+
+A penalized regression model using the recipe without step_corr() performed the best in terms of average RMSE.
+
+#### Evaluate Test Sets
+
+```{r}
+# extract the rec1 lm workflow
+qb_rec1_lm_wf <- qb_set_res |>
+  extract_workflow("rec1_lm")
+
+# evaluate test set
+qb_rec1_lm_last <- qb_rec1_lm_wf |>
+  last_fit(qb_split, metrics = qb_metrics)
+
+qb_rec1_lm_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec2 lm workflow
+qb_rec2_lm_wf <- qb_set_res |>
+  extract_workflow("rec2_lm")
+
+# evaluate test set
+qb_rec2_lm_last <- qb_rec2_lm_wf |>
+  last_fit(qb_split, metrics = qb_metrics)
+
+qb_rec2_lm_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec1 glmnet workflow
+qb_rec1_glmnet_wf <- qb_set_res |>
+  extract_workflow("rec1_glmnet")
+
+# extract the best hyperparameters
+qb_rec1_glmnet_best <- qb_set_res |>
+  extract_workflow_set_result("rec1_glmnet") |>
+  select_best(metric = "rmse")
+
+# finalize the workflow
+qb_rec1_glmnet_final_wf <- qb_rec1_glmnet_wf |>
+  finalize_workflow(qb_rec1_glmnet_best)
+
+# evaluate test set
+qb_rec1_glmnet_last <- qb_rec1_glmnet_final_wf |>
+  last_fit(qb_split, metrics = qb_metrics)
+
+qb_rec1_glmnet_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec2 glmnet workflow
+qb_rec2_glmnet_wf <- qb_set_res |>
+  extract_workflow("rec2_glmnet")
+
+# extract the best hyperparameters
+qb_rec2_glmnet_best <- qb_set_res |>
+  extract_workflow_set_result("rec2_glmnet") |>
+  select_best(metric = "rmse")
+
+# finalize the workflow
+qb_rec2_glmnet_final_wf <- qb_rec2_glmnet_wf |>
+  finalize_workflow(qb_rec2_glmnet_best)
+
+# evaluate test set
+qb_rec2_glmnet_last <- qb_rec2_glmnet_final_wf |>
+  last_fit(qb_split, metrics = qb_metrics)
+
+qb_rec2_glmnet_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec1 rf workflow
+qb_rec1_rf_wf <- qb_set_res |>
+  extract_workflow("rec1_rf")
+
+# extract the best hyperparameters
+qb_rec1_rf_best <- qb_set_res |>
+  extract_workflow_set_result("rec1_rf") |>
+  select_best(metric = "rmse")
+
+# finalize the workflow
+qb_rec1_rf_final_wf <- qb_rec1_rf_wf |>
+  finalize_workflow(qb_rec1_rf_best)
+
+# evaluate test set
+qb_rec1_rf_last <- qb_rec1_rf_final_wf |>
+  last_fit(qb_split, metrics = qb_metrics)
+
+qb_rec1_rf_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec2 rf workflow
+qb_rec2_rf_wf <- qb_set_res |>
+  extract_workflow("rec2_rf")
+
+# extract the best hyperparameters
+qb_rec2_rf_best <- qb_set_res |>
+  extract_workflow_set_result("rec2_rf") |>
+  select_best(metric = "rmse")
+
+# finalize the workflow
+qb_rec2_rf_final_wf <- qb_rec2_rf_wf |>
+  finalize_workflow(qb_rec2_rf_best)
+
+# evaluate test set
+qb_rec2_rf_last <- qb_rec2_rf_final_wf |>
+  last_fit(qb_split, metrics = qb_metrics)
+
+qb_rec2_rf_last |> collect_metrics()
+```
+
+#### Model Performance
+
+```{r}
+# combine test set performance metrics
+qb_all_metrics <- bind_rows(
+  "rec2_lm" = collect_metrics(qb_rec2_lm_last),
+  "rec1_lm" = collect_metrics(qb_rec1_lm_last),
+  "rec2_glmnet" = collect_metrics(qb_rec2_glmnet_last),
+  "rec1_glmnet" = collect_metrics(qb_rec1_glmnet_last),
+  "rec1_rf" = collect_metrics(qb_rec1_rf_last),
+  "rec2_rf" = collect_metrics(qb_rec2_rf_last),
+  .id = "wflow_id"
+)
+
+qb_all_metrics |>
+  select(wflow_id, .metric, .estimate) |>
+  pivot_wider(names_from = .metric, values_from = .estimate) |>
+  arrange(rmse)
+```
+
+All very close; rec2_lm is the most simple and barely the best.
+
+```{r}
+# extract predictions and actual values
+qb_predictions <- qb_rec2_lm_last |>
+  collect_predictions()
+
+head(qb_predictions |> select(.pred, OFFENSE.GRADE))
+```
+
+### Weights?
+
+```{r}
+# pull predictions from the unweighted model and calculate residuals
+qb_rec2_lm_pred <- qb_rec2_lm_last |>
+     collect_predictions() |>
+     mutate(residual = OFFENSE.GRADE - .pred)
+```
+
+```{r}
+# residuals against actual offensive grades
+qb_rec2_lm_pred |>
+     ggplot(aes(x = OFFENSE.GRADE, y = residual)) +
+     geom_point(alpha = 0.5) +
+     geom_hline(yintercept = 0, linetype = "dashed") +
+     geom_smooth(method = "loess", se = TRUE) +
+     labs(x = "Actual Offensive Grade",
+          y = "Residual",
+          title = "Residuals vs. Actual Offensive Grades") +
+     theme_minimal()
+```
+
+```{r}
+# group by actual offensive grade ranges, calculate metrics
+qb_rec2_lm_pred |>
+     mutate(grade_range = cut(OFFENSE.GRADE,
+                              breaks = c(0, 40, 50, 60, 70, 80, 90, 100),
+                              include.lowest = TRUE)) |>
+     group_by(grade_range) |>
+     summarise(n = n(),
+               mean_actual = mean(OFFENSE.GRADE),
+               mean_predicted = mean(.pred),
+               mean_residual = mean(residual),
+               RMSE = sqrt(mean(residual^2)),
+               MAE = mean(abs(residual)))
+```
+
+There is a systematic pattern of overprediction among observations with lower offensive grades and underprediction among observations with higher offensive grades. Specifically, observations with offensive grades at or below 40 were overpredicted by approximately 15 points on average, while observations with offensive grades above 90 were underpredicted by approximately 7 points. These findings motivated the investigation of a weighted loss function to increase predictive performance at the extremes of the offensive grade distribution.
+
+```{r}
+# assign greater weights to observations at the extremes of the offensive grade distribution to penalize their prediction errors more heavily
+qb_train_weighted <- qb_tidy_train |>
+  mutate(weights = case_when(
+    OFFENSE.GRADE <= 40 ~ 3,
+    OFFENSE.GRADE <= 50 ~ 2,
+    OFFENSE.GRADE <= 60 ~ 1.5,
+    OFFENSE.GRADE <= 70 ~ 1,
+    OFFENSE.GRADE <= 80 ~ 1,
+    OFFENSE.GRADE <= 90 ~ 2,
+    OFFENSE.GRADE <= 100 ~ 3
+  ),
+  weights = importance_weights(weights)) # convert assigned weights into importance weights for model fitting
+```
+
+```{r}
+# creating recipe
+qb_rec2_weighted <- recipe(OFFENSE.GRADE ~ ., data = qb_train_weighted) |> 
+  update_role(PLAYER.ID, NAME, TEAM, JERSEY.NUMBER, POSITION, WEEK, OPPONENT, PASS.GRADE, CONFERENCE.LEVEL, RUSH.GRADE, SEASON, LOCATION, new_role = "id variable") |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors()) |> 
+  step_lincomb(all_numeric_predictors()) |>
+  step_corr(all_numeric_predictors()) |>
+  step_lencode_glm(CONFERENCE.LEVEL, outcome = vars(OFFENSE.GRADE))
+```
+
+```{r}
+# specify modeling procedure
+qb_rec_weighted_lm_wf <- workflow() |>
+  add_recipe(qb_rec2_weighted) |>
+  add_model(qb_lm) |>
+  add_case_weights(weights)
+```
+
+```{r}
+# repeated 10-fold cross validation
+qb_weighted_folds <- vfold_cv(qb_train_weighted, v = 10, repeats = 3, strata = "OFFENSE.GRADE")
+```
+
+```{r}
+# perform cross-validation on the weighted linear regression model
+qb_rec_weighted_lm_res <- qb_rec_weighted_lm_wf |>
+  fit_resamples(
+    resamples = qb_weighted_folds,
+    metrics = metric_set(rmse, rsq, mae),
+    control = control_resamples(save_pred = TRUE)
+  )
+```
+
+```{r}
+# collect average cross-validation metrics
+qb_rec_weighted_lm_res |>
+  collect_metrics()
+```
+
+```{r}
+# fit the weighted linear regression model 
+qb_rec_weighted_lm_fit <- qb_rec_weighted_lm_wf |>
+  fit(data = qb_train_weighted)
+
+# generate test set predictions, combine them with actual offensive grades, and calculate residuals
+qb_rec_weighted_lm_pred <- qb_rec_weighted_lm_fit |>
+  predict(new_data = qb_tidy_test) |>
+  bind_cols(qb_tidy_test |> select(OFFENSE.GRADE)) |>
+  mutate(residual = OFFENSE.GRADE - .pred)
+```
+
+```{r}
+# group by actual offensive grade ranges, calculate metrics
+qb_rec_weighted_lm_pred |>
+  mutate(grade_range = cut(OFFENSE.GRADE,
+                           breaks = c(0, 40, 50, 60,
+                                      70, 80, 90, 100),
+                           include.lowest = TRUE)) |>
+  group_by(grade_range) |>
+  summarise(n = n(),
+            mean_actual = mean(OFFENSE.GRADE),
+            mean_predicted = mean(.pred),
+            mean_residual = mean(residual),
+            RMSE = sqrt(mean(residual^2)),
+            MAE = mean(abs(residual)))
+```
+
+There is still a systematic pattern of overprediction among observations with lower offensive grades and underprediction among observations with higher offensive grades.
+
+```{r}
+# calculate the test RMSE
+qb_rec_weighted_lm_pred |>
+  rmse(truth = OFFENSE.GRADE, estimate = .pred)
+```
+
+RMSE did not improve.
+
+### TabPFN
+
+```{r}
+# ID columns are kept for looking at predictions, but they are not predictors
+
+id_cols <- c("PLAYER.ID", "NAME", "TEAM", "JERSEY.NUMBER", "POSITION", "WEEK", "OPPONENT", "PASS.GRADE", "CONFERENCE.LEVEL", "RUSH.GRADE", "SEASON", "LOCATION")
+```
+
+```{r}
+# how big is the context TabPFN has to read?
+
+qb_tidy_train |> 
+  select(-all_of(id_cols)) |> 
+  dim()
+```
+
+```{r}
+# added ignore_pretraining_limits = TRUE because my device needs this when there are more than 1,000 observations
+ctrl <- control_tab_pfn(device = "auto", ignore_pretraining_limits = TRUE, random_state = 6341)
+ctrl
+```
+
+```{r}
+# define the data set for the model 
+qb_model_train <- qb_tidy_train |> 
+  select(-all_of(id_cols))
+```
+
+```{r}
+# tic("TabPFN fit + predict")
+# qb_pfn <- tab_pfn(OFFENSE.GRADE ~ ., data = qb_model_train, control = ctrl)
+# qb_pfn_preds <- augment(qb_pfn, qb_tidy_test)
+# toc()
+# 
+# saveRDS(qb_pfn_preds, "qb_pfn_preds.rds")
+
+# 1 hour 30 mins
+```
+
+#### Evaluate Test Set
+
+```{r}
+# gathering metrics
+qb_metrics <- metric_set(rmse, mae)
+
+qb_pfn_preds <- readRDS("qb_pfn_preds.rds")
+
+qb_pfn_preds |> 
+  qb_metrics(truth = OFFENSE.GRADE, estimate = .pred)
+```
+
+TabPFN metrics are barely better; not so much better that I should choose this model though.
+
+```{r}
+# observed vs. predicted for TabPFN
+qb_pfn_preds |>
+  ggplot(aes(x = .pred, y = OFFENSE.GRADE)) +
+  geom_point(alpha = 0.3) +
+  geom_abline(linetype = "dashed", color = "green") +
+  labs(x = "Predicted Offense Grade (TabPFN)", y = "Observed Offense Grade") +
+  theme_bw()
+```
+
+### Stacking
+
+```{r}
+qb_tidy_stack <- stacks() |>
+  add_candidates(qb_set_res)
+```
+
+```{r}
+# info about the stack
+qb_tidy_stack
+```
+
+```{r}
+# viewing the actual data
+head(as_tibble(qb_tidy_stack))
+```
+
+```{r}
+# fit lasso model on stack
+qb_tidy_stack_coef <- qb_tidy_stack |>
+  blend_predictions()
+
+qb_tidy_stack_coef
+```
+
+```{r}
+# view results
+autoplot(qb_tidy_stack_coef) + theme_bw()
+autoplot(qb_tidy_stack_coef, type = "weights") + theme_bw()
+```
+
+```{r}
+# final fit with non-zero candidate members
+qb_tidy_stack_coef_final <- qb_tidy_stack_coef |>
+  fit_members()
+
+qb_tidy_stack_coef_final
+```
+
+#### Evaluate Test Set
+
+```{r}
+# predicted values for the stack and every member
+final.stack.pred <- qb_tidy_test |>
+  select(OFFENSE.GRADE) |>
+  bind_cols(predict(qb_tidy_stack_coef_final, qb_tidy_test, type = "numeric", members = TRUE))
+```
+
+```{r}
+# calculate test RMSE and MAE for the stacked model
+stack_metrics <- metric_set(rmse, mae)
+
+final.stack.pred |>
+  stack_metrics(truth = OFFENSE.GRADE, estimate = .pred)
+```
+
+Very similar metrics compared to the rec2_lm model.
+
+### Pre-Training With the Lasso
+
+```{r}
+# specifying input variables
+input_features <- qb_tidy_train |>
+  select(-PLAYER.ID, 
+         -NAME, 
+         -TEAM, 
+         -JERSEY.NUMBER, 
+         -POSITION, 
+         -WEEK, 
+         -OPPONENT, 
+         -PASS.GRADE, 
+         -CONFERENCE.LEVEL,
+         -RUSH.GRADE, 
+         -SEASON, 
+         -LOCATION,
+         -OFFENSE.GRADE) |>
+  as.matrix()
+
+# specifying outcome
+outcome <- qb_tidy_train$OFFENSE.GRADE
+
+# assigning teams to integers
+team_levels <- levels(factor(qb_tidy_train$TEAM))
+input_team <- as.integer(factor(qb_tidy_train$TEAM, levels = team_levels))
+
+# finding optimal alpha
+pretrain_1 <- cv.ptLasso(x = input_features, 
+                    y = outcome, 
+                    groups = input_team, 
+                    family = "gaussian", 
+                    type.measure = "mse",
+                    nfolds = 3)
+
+pretrain_1$alphahat
+```
+
+The results indicate that the optimal alpha is 0, suggesting that the overall model is preferred over incorporating team-specific pretraining.
+
+#### Evaluate Test Set
+
+```{r}
+# keep only test rows for teams seen in training and with at least 2 rows in the test, and map to the same ids
+qb_test_seen <- qb_tidy_test |>
+  filter(TEAM %in% team_levels) |>
+  group_by(TEAM) |>
+  filter(n() >= 2) |>
+  ungroup()
+
+# specifying input variables
+input_features_test <- qb_test_seen |> 
+  select(-PLAYER.ID, 
+         -NAME, 
+         -TEAM, 
+         -JERSEY.NUMBER, 
+         -POSITION, 
+         -WEEK, 
+         -OPPONENT, 
+         -PASS.GRADE, 
+         -CONFERENCE.LEVEL,
+         -RUSH.GRADE, 
+         -SEASON, 
+         -LOCATION,
+         -OFFENSE.GRADE) |> 
+  as.matrix()
+
+# assigning teams to integers
+input_team_test <- as.integer(factor(qb_test_seen$TEAM, levels = team_levels))
+
+# specifying outcome
+outcome_test <- qb_test_seen$OFFENSE.GRADE
+
+# creating predictions
+preds_1 <- predict(pretrain_1, xtest = input_features_test,
+                      groups = input_team_test,
+                      s = "lambda.min",
+                      ytest = outcome_test)
+preds_1
+```
+
+Overall MSE is 77.16 -\> RMSE is 8.7841
+
+Pretrain MSE is 79.15-\> RMSE is 98.8966
+
+Individual MSE is 101.69 -\> RMSE is 10.0841
+
+## Final Model
+
+```{r}
+# extract the fitted rec2 lm workflow
+qb_final_model <- qb_rec2_lm_last |>
+  extract_workflow()
+
+# save the fitted qb model as an RDS file
+saveRDS(qb_final_model, "qb_model.rds")
+```
+
+```{r}
+# identify the original variables and their roles
+qb_final_model |>
+  extract_recipe() |>
+  summary(original = TRUE)
+```
+
+```{r}
+# extract the original input variable names
+qb_variables <- qb_final_model |>
+  extract_recipe() |>
+  summary(original = TRUE) |>
+  filter(role %in% c("predictor", "id variable")) |>
+  filter(!variable %in% c("PASS.GRADE", "RUSH.GRADE", "POSITION")) |>
+  pull(variable)
+
+# create a blank qb csv template
+qb_template <- tibble(
+  !!!setNames(rep(list(character(0)), length(qb_variables)), qb_variables)
+)
+
+# reorder the qb template variables
+qb_template <- qb_template |>
+  relocate(PLAYER.ID, NAME, TEAM, JERSEY.NUMBER,
+           SEASON, WEEK, OPPONENT, LOCATION)
+
+# save the blank qb csv template
+write_csv(qb_template, "qb_template.csv")
+```
+
+```{r}
+# generate predicted offense grades for the test set
+qb_test_grades <- predict(qb_final_model, new_data = qb_tidy_test) |>
+  rename(PREDICTED.OFFENSE.GRADE = .pred)
+
+# combine test set data and predicted grades
+qb_exploration <- qb_tidy_test |>
+  bind_cols(qb_test_grades) |>
+  mutate(RESIDUAL = OFFENSE.GRADE - PREDICTED.OFFENSE.GRADE)
+
+# save the qb exploration dataset
+write.csv(qb_exploration, "qb_exploration.csv", row.names = FALSE)
+```
+
+# ED
+
+```{r}
+ED.Data <- read.csv("ED.Data.csv")
+```
+
+## Data Dictionary
+
+PLAYER.ID: ID
+
+NAME: Name of Player
+
+TEAM: Name of Team
+
+JERSEY.NUMBER: Number Worn On Jersey
+
+POSITION: Position
+
+WEEK: Week
+
+OPPONENT: Name of Opponent Team
+
+SNAPS: Defensive snaps
+
+***KEY.PLAYS: Key Plays (any plays positively graded, negatively graded, or at the point of attack)***
+
+TACKLES: Tackles
+
+ASSISTS: Assists
+
+FIRST.CONTACT: First contact
+
+MISSED.TACKLES: Missed tackles
+
+SACKS: Sacks
+
+HITS: Hits (pass rusher knocks a quarterback down as or after he releases a pass)
+
+HURRIES: Hurries (forcing a quick throw, flushing the QB, forcing QB to step up, forcing a throwaway, preventing a QB from stepping up)
+
+PRESSURES: Total pressures generated (sacks + hits + hurries)
+
+BEATEN.DEFENDER: Beaten by defender (pass rusher beats a pass protector and would have earned a pressure but was denied by outside factors)
+
+BATTED.PASSES: Batted passes at the line
+
+PASSES.BROKEN.UP: Passes broken up
+
+INTERCEPTIONS: Interceptions caught
+
+DROPPED.INTERCEPTIONS: Dropped interceptions
+
+FORCED.FUMBLES: Forced fumbles
+
+FORCED.FUMBLES.RECOVERED: Forced fumbles recovered
+
+TACKLES.FOR.LOSS.NO.GAIN: Tackles for loss + tackles for no gain
+
+PRESS: Lined up in press coverage look
+
+TARGETED: Targeted in coverage (primary coverage)
+
+CONFERENCE.LEVEL: Conference Level (either P4 or G6)
+
+***RUN.DEFENSE.GRADE: Run defense grade***
+
+***KEY.PLAYS.RUN: Key Plays (any plays positively graded, negatively graded, or at the point of attack)***
+
+SNAPS.RUN: Run defense snaps
+
+TACKLES.RUN: Tackles on run defense snaps
+
+ASSISTS.RUN: Assists on run defense snaps
+
+MISSED.TACKLES.RUN: Missed tackles on run defense snaps
+
+STOPS: Solo tackle or sack that leads to an offensive failure (45% or less of distance on 1st, 60% or less on 2nd, and short on 3rd and 4th downs)
+
+TACKLES.FOR.LOSS.NO.GAIN.RUN: Tackles for loss + tackles for no gain on run defense snaps
+
+FORCED.FUMBLES.RUN: Forced fumbles on run defense snaps
+
+AVERAGE.DEPTH.TACKLE: Average depth of tackle on run defense snaps
+
+***PASS.RUSH.GRADE: Pass rush grade***
+
+***KEY.PLAYS.PASS: Key Plays (any plays positively graded, negatively graded, or at the point of attack)***
+
+SNAPS.PASS: Pass rush snaps
+
+SACKS.PASS: Sacks on pass rush snaps
+
+HITS.PASS: Hits on pass rush snaps (pass rusher knocks a quarterback down as or after he releases a pass)
+
+HURRIES.PASS: Hurries on pass rush snaps (forcing a quick throw, flushing the QB, forcing QB to step up, forcing a throwaway, preventing a QB from stepping up)
+
+BEATEN.DEFENDER.PASS: Beaten by defender on pass rush snaps (pass rusher beats a pass protector and would have earned a pressure but was denied by outside factors)
+
+UNBLOCKED.PRESSURES: pass rushing unblocked pressures (free rush, working off a stunt or exploiting the offensive design on rollouts, screens and other release blocks)
+
+CLEANUP.PRESSURES: clean up or pursuit pressure (pressure around the edge of the pocket where the QB comes to the rusher)
+
+BATTED.PASSES.PASS: Batted passes at the line on pass rush snaps
+
+DEFENSE.GRADE: Defensive Grade
+
+SEASON: Year of Season
+
+LOCATION: Game Played Location (at home, or away)
+
+## Data Manipulation
+
+```{r}
+EDclean <- ED.Data |>
+  mutate(
+    Week = as.numeric(str_remove(Week, "Wk\\. ")), # correcting Week
+    LOCATION = case_when(                          # creating Location
+      str_detect(Opp, "^vs") ~ "Home",
+      str_detect(Opp, "^@") ~ "Away"),
+    LOCATION = factor(LOCATION, levels = c("Home", "Away")),  # making Location a factor
+    Opp = str_remove(Opp, "^(vs|@)\\s*")) |> # remove 'vs' and '@' from Opp
+  rename(
+    PLAYER.ID = Player.Id,
+    NAME = Name,
+    TEAM = Team,
+    JERSEY.NUMBER = Jersey.Number,
+    POSITION = POS,
+    WEEK = Week,
+    OPPONENT = Opp,
+    SNAPS = DEF,
+    KEY.PLAYS = KEY,
+    TACKLES = TKL,
+    ASSISTS = AST,
+    FIRST.CONTACT = X1st,
+    MISSED.TACKLES = MT,
+    SACKS = SK,
+    HITS = HT,
+    HURRIES = HU,
+    PRESSURES = TPR,
+    BEATEN.DEFENDER = BD,
+    BATTED.PASSES = BP,
+    PASSES.BROKEN.UP = PBU,
+    INTERCEPTIONS = INT,
+    DROPPED.INTERCEPTIONS = DP.INT,
+    FORCED.FUMBLES = FF,
+    FORCED.FUMBLES.RECOVERED = FR,
+    TACKLES.FOR.LOSS.NO.GAIN = TFL.NG,
+    TARGETED = CTGT,
+    CONFERENCE.LEVEL = Conference_Level,
+    RUN.DEFENSE.GRADE = RUND.GRD_run,
+    KEY.PLAYS.RUN = KEY_run, 
+    SNAPS.RUN = RUND_run,
+    TACKLES.RUN = TKL_run,
+    ASSISTS.RUN = AST_run,
+    MISSED.TACKLES.RUN = MT_run,
+    STOPS = STOP_run,
+    TACKLES.FOR.LOSS.NO.GAIN.RUN = TFL.NG_run,
+    FORCED.FUMBLES.RUN = FF_run,
+    AVERAGE.DEPTH.TACKLE = ADOTK_run,
+    PASS.RUSH.GRADE = PRSH.GRD_passrush,
+    KEY.PLAYS.PASS = KEY_passrush,
+    SNAPS.PASS = PRSH_passrush,
+    SACKS.PASS = SK_passrush,
+    HITS.PASS = HT_passrush,
+    HURRIES.PASS = HU_passrush,
+    BEATEN.DEFENDER.PASS = BD_passrush,
+    UNBLOCKED.PRESSURES = UBP_passrush,
+    CLEANUP.PRESSURES = CUPP_passrush,
+    BATTED.PASSES.PASS = BP_passrush,
+    DEFENSE.GRADE = DEF.GRD,
+    SEASON = Season) |>
+  select(-KEY.PLAYS, -KEY.PLAYS.RUN, -KEY.PLAYS.PASS) |> # involve PFF grading 
+  filter(SNAPS >= 10) # filtering to players with at least 10 total snaps
+```
+
+```{r}
+sum(is.na(EDclean))
+```
+
+```{r}
+# which variables have missing values?
+colSums(is.na(EDclean))[colSums(is.na(EDclean)) > 0]
+```
+
+The 181 missing **RUN.DEFENSE.GRADE** and 174 **PASS.RUSH.GRADE** observations will not matter for modeling since **RUN.DEFENSE.GRADE** and **PASS.RUSH.GRADE** will be excluded from modeling. Including grades created by PFF would negate the entire point of this project (similar reasoning for removing **KEY.PLAYS**, **KEY.PLAYS.RUN,** and **KEY.PLAYS.PASS**).
+
+## Train/Test Split
+
+```{r}
+# splitting the data temporally
+ed_split <- make_splits(
+  EDclean |> filter(SEASON < 2025),
+  EDclean |> filter(SEASON == 2025))
+
+ed_tidy_train <- training(ed_split)
+ed_tidy_test <- testing(ed_split)
+```
+
+## Pre-Processing
+
+```{r}
+# creating recipes
+ed_rec1 <- recipe(DEFENSE.GRADE ~ ., data = ed_tidy_train) |> 
+  update_role(PLAYER.ID, NAME, TEAM, JERSEY.NUMBER, POSITION, WEEK, OPPONENT, RUN.DEFENSE.GRADE, CONFERENCE.LEVEL, PASS.RUSH.GRADE, SEASON, LOCATION, new_role = "id variable") |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors()) |> 
+  step_lincomb(all_numeric_predictors()) |>
+  step_corr(all_numeric_predictors())
+
+ed_rec2 <- recipe(DEFENSE.GRADE ~ ., data = ed_tidy_train) |> 
+  update_role(PLAYER.ID, NAME, TEAM, JERSEY.NUMBER, POSITION, WEEK, OPPONENT, RUN.DEFENSE.GRADE, CONFERENCE.LEVEL, PASS.RUSH.GRADE, SEASON, LOCATION, new_role = "id variable") |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors()) |> 
+  step_lincomb(all_numeric_predictors())
+```
+
+```{r}
+# lists the steps
+ed_rec1_prep <- prep(ed_rec1)
+tidy(ed_rec1_prep)
+```
+
+```{r}
+# number of columns after each step
+tibble(
+  stop_at = 1:4,
+  step = tidy(ed_rec1_prep)$type,
+  n_columns = map_int(1:4, ~ ncol(bake(ed_rec1_prep, new_data = ed_tidy_train, stop_at = .x)))
+)
+```
+
+```{r}
+# columns removed by step_lincomb (step 3)
+tidy(ed_rec1_prep, number = 3)
+```
+
+***I think there should have been more removed. For instance, the overall variables like SNAPS.***
+
+```{r}
+# columns removed by step_corr (step 4)
+tidy(ed_rec1_prep, number = 4)
+```
+
+***Why would TACKLES.FOR.LOSS.NO.GAIN, BEATEN.DEFENDER and BATTED.PASSES be getting removed?***
+
+## Re-Sampling Procedure
+
+```{r}
+# repeated 10-fold cross validation
+ed_kfolds <- vfold_cv(ed_tidy_train, v = 10, repeats = 3, strata = "DEFENSE.GRADE")
+
+# needed for stacking
+race_ctrl <- control_race(save_pred = TRUE, save_workflow = TRUE, verbose_elim = TRUE)
+```
+
+## Modeling
+
+### Base Model
+
+#### Workflow
+
+```{r}
+ed_lm <- linear_reg() |> 
+  set_mode("regression") |>
+  set_engine("lm")
+```
+
+```{r}
+# specify modeling procedure
+ed_wf_lm <- workflow() |> 
+  add_recipe(ed_rec1) |> 
+  add_model(ed_lm)
+```
+
+```{r}
+# perform repeated 10-fold cross-validation
+set.seed(6341)
+
+ed_cv_results <- fit_resamples(
+  ed_wf_lm,
+  resamples = ed_kfolds,
+  metrics = metric_set(rmse, mae),
+  control = control_resamples(save_pred = TRUE)
+)
+```
+
+```{r}
+# cross-validation RMSE and MAE
+collect_metrics(ed_cv_results)
+```
+
+```{r}
+# fit final model on training data
+ed_final_fit <- fit(ed_wf_lm, data = ed_tidy_train)
+```
+
+```{r}
+# extract coefficient estimates
+ed_coefficients <- ed_final_fit |>
+  extract_fit_parsnip() |>
+  tidy()
+
+ed_coefficients
+```
+
+```{r}
+# sort coefficients by statistical significance
+ed_coefficients |>
+  arrange(p.value) |>
+  select(-statistic)
+```
+
+#### Evaluate Train Set
+
+```{r}
+# generate training predictions
+ed_train_predictions <- predict(ed_final_fit, new_data = ed_tidy_train)
+```
+
+```{r}
+# add defense grades
+ed_train_predictions <- ed_train_predictions |>
+  mutate(DEFENSE.GRADE = ed_tidy_train$DEFENSE.GRADE)
+```
+
+```{r}
+# training RMSE and MAE
+ed_train_metrics <- ed_train_predictions |>
+  metrics(truth = DEFENSE.GRADE, estimate = .pred) |>
+  filter(.metric %in% c("rmse", "mae"))
+
+ed_train_metrics
+```
+
+#### Evaluate Test Set
+
+```{r}
+# generate testing predictions
+ed_test_predictions <- predict(ed_final_fit, new_data = ed_tidy_test)
+```
+
+```{r}
+# add defense grades
+ed_test_predictions <- ed_test_predictions |>
+  mutate(DEFENSE.GRADE = ed_tidy_test$DEFENSE.GRADE)
+```
+
+```{r}
+# testing RMSE and MAE
+ed_test_metrics <- ed_test_predictions |>
+  metrics(truth = DEFENSE.GRADE, estimate = .pred) |>
+  filter(.metric %in% c("rmse", "mae"))
+
+ed_test_metrics
+```
+
+#### Model Performance
+
+```{r}
+# compare model performance
+ed_model_comparison <- bind_rows(
+  ed_train_metrics |> mutate(Dataset = "Training"),
+  ed_test_metrics |> mutate(Dataset = "Testing")) |>
+  select(Dataset, .metric, .estimate) |>
+  pivot_wider(names_from = .metric, values_from = .estimate)
+
+ed_model_comparison
+```
+
+### Linear Regression/Penalized Regression/Random Forests
+
+#### Workflow Sets
+
+```{r}
+ed_lm <- linear_reg() |> 
+  set_mode("regression") |>
+  set_engine("lm")
+
+ed_glmnet <- linear_reg(penalty = tune(), mixture = tune()) |> 
+  set_mode("regression") |>
+  set_engine("glmnet")
+
+ed_rf <- rand_forest(trees = 100, mtry = tune(), min_n = tune()) |>
+  set_mode("regression") |>
+  set_engine("ranger", seed = 6341)
+
+# 2 recipes x 3 models = 6 workflows
+ed_set <- workflow_set(
+  preproc = list(rec1 = ed_rec1, rec2 = ed_rec2),
+  models = list(lm = ed_lm, glmnet = ed_glmnet, rf = ed_rf),
+  cross = TRUE
+)
+
+# different models need different grids
+ed_glmnet_grid <- extract_parameter_set_dials(ed_glmnet) |>
+  grid_space_filling(size = 10, type = "latin_hypercube")
+
+ed_set <- ed_set |>
+  option_add(grid = ed_glmnet_grid, id = "rec1_glmnet") |>
+  option_add(grid = ed_glmnet_grid, id = "rec2_glmnet") |>
+  option_add(grid = 10, id = "rec1_rf") |>
+  option_add(grid = 10, id = "rec2_rf")
+
+ed_set
+```
+
+```{r}
+# tuning every workflow
+# ed_metrics <- metric_set(rmse, mae)
+# 
+# plan("multisession", workers = 3)
+# 
+# tic()
+# ed_set_res <- ed_set |>
+#   workflow_map(
+#    "tune_grid",
+#     resamples = ed_kfolds,
+#     metrics = ed_metrics,
+#     control = race_ctrl,
+#     seed = 6341,
+#     verbose = TRUE
+#   )
+# toc()
+# 
+# plan(sequential)
+# 
+# saveRDS(ed_set_res, "ed_set_res.rds")
+
+# 5 hrs
+```
+
+```{r}
+# redefine metrics and read in models
+ed_metrics <- metric_set(rmse, mae)
+
+ed_set_res = readRDS("ed_set_res.rds")
+```
+
+#### Evaluate Test Sets
+
+```{r}
+# extract the rec2 lm workflow
+ed_rec2_lm_wf <- ed_set_res |>
+  extract_workflow("rec2_lm")
+
+# evaluate test set
+ed_rec2_lm_last <- ed_rec2_lm_wf |>
+  last_fit(ed_split, metrics = ed_metrics)
+
+ed_rec2_lm_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec1 lm workflow
+ed_rec1_lm_wf <- ed_set_res |>
+  extract_workflow("rec1_lm")
+
+# evaluate test set
+ed_rec1_lm_last <- ed_rec1_lm_wf |>
+  last_fit(ed_split, metrics = ed_metrics)
+
+ed_rec1_lm_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec2 glmnet workflow
+ed_rec2_glmnet_wf <- ed_set_res |>
+  extract_workflow("rec2_glmnet")
+
+# extract the best hyperparameters
+ed_rec2_glmnet_best <- ed_set_res |>
+  extract_workflow_set_result("rec2_glmnet") |>
+  select_best(metric = "rmse")
+
+# finalize the workflow
+ed_rec2_glmnet_final_wf <- ed_rec2_glmnet_wf |>
+  finalize_workflow(ed_rec2_glmnet_best)
+
+# evaluate test set
+ed_rec2_glmnet_last <- ed_rec2_glmnet_final_wf |>
+  last_fit(ed_split, metrics = ed_metrics)
+
+ed_rec2_glmnet_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec1 glmnet workflow
+ed_rec1_glmnet_wf <- ed_set_res |>
+  extract_workflow("rec1_glmnet")
+
+# extract the best hyperparameters
+ed_rec1_glmnet_best <- ed_set_res |>
+  extract_workflow_set_result("rec1_glmnet") |>
+  select_best(metric = "rmse")
+
+# finalize the workflow
+ed_rec1_glmnet_final_wf <- ed_rec1_glmnet_wf |>
+  finalize_workflow(ed_rec1_glmnet_best)
+
+# evaluate test set
+ed_rec1_glmnet_last <- ed_rec1_glmnet_final_wf |>
+  last_fit(ed_split, metrics = ed_metrics)
+
+ed_rec1_glmnet_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec1 rf workflow
+ed_rec1_rf_wf <- ed_set_res |>
+  extract_workflow("rec1_rf")
+
+# extract the best hyperparameters
+ed_rec1_rf_best <- ed_set_res |>
+  extract_workflow_set_result("rec1_rf") |>
+  select_best(metric = "rmse")
+
+# finalize the workflow
+ed_rec1_rf_final_wf <- ed_rec1_rf_wf |>
+  finalize_workflow(ed_rec1_rf_best)
+
+# evaluate test set
+ed_rec1_rf_last <- ed_rec1_rf_final_wf |>
+  last_fit(ed_split, metrics = ed_metrics)
+
+ed_rec1_rf_last |> collect_metrics()
+```
+
+```{r}
+# extract the rec2 rf workflow
+ed_rec2_rf_wf <- ed_set_res |>
+  extract_workflow("rec2_rf")
+
+# extract the best hyperparameters
+ed_rec2_rf_best <- ed_set_res |>
+  extract_workflow_set_result("rec2_rf") |>
+  select_best(metric = "rmse")
+
+# finalize the workflow
+ed_rec2_rf_final_wf <- ed_rec2_rf_wf |>
+  finalize_workflow(ed_rec2_rf_best)
+
+# evaluate test set
+ed_rec2_rf_last <- ed_rec2_rf_final_wf |>
+  last_fit(ed_split, metrics = ed_metrics)
+
+ed_rec2_rf_last |> collect_metrics()
+```
+
+#### Model Performance
+
+```{r}
+# combine test set performance metrics
+ed_all_metrics <- bind_rows(
+  "rec2_lm" = collect_metrics(ed_rec2_lm_last),
+  "rec1_lm" = collect_metrics(ed_rec1_lm_last),
+  "rec2_glmnet" = collect_metrics(ed_rec2_glmnet_last),
+  "rec1_glmnet" = collect_metrics(ed_rec1_glmnet_last),
+  "rec1_rf" = collect_metrics(ed_rec1_rf_last),
+  "rec2_rf" = collect_metrics(ed_rec2_rf_last),
+  .id = "wflow_id"
+)
+
+ed_all_metrics |>
+  select(wflow_id, .metric, .estimate) |>
+  pivot_wider(names_from = .metric, values_from = .estimate) |>
+  arrange(rmse)
+```
+
+All very close; rec2_lm is the most simple and barely the best.
+
+```{r}
+# extract predictions and actual values
+ed_predictions <- ed_rec2_lm_last |>
+  collect_predictions()
+
+head(ed_predictions |> select(.pred, DEFENSE.GRADE))
+```
+
+### Weights?
+
+```{r}
+# pull predictions from the unweighted model and calculate residuals
+ed_rec2_lm_pred <- ed_rec2_lm_last |>
+     collect_predictions() |>
+     mutate(residual = DEFENSE.GRADE - .pred)
+```
+
+```{r}
+# residuals against actual offensive grades
+ed_rec2_lm_pred |>
+     ggplot(aes(x = DEFENSE.GRADE, y = residual)) +
+     geom_point(alpha = 0.5) +
+     geom_hline(yintercept = 0, linetype = "dashed") +
+     geom_smooth(method = "loess", se = TRUE) +
+     labs(x = "Actual Defensive Grade",
+          y = "Residual",
+          title = "Residuals vs. Actual Defensive Grades") +
+     theme_minimal()
+```
+
+```{r}
+# group by actual defensive grade ranges, calculate metrics
+ed_rec2_lm_pred |>
+     mutate(grade_range = cut(DEFENSE.GRADE,
+                              breaks = c(0, 40, 50, 60, 70, 80, 90, 100),
+                              include.lowest = TRUE)) |>
+     group_by(grade_range) |>
+     summarise(n = n(),
+               mean_actual = mean(DEFENSE.GRADE),
+               mean_predicted = mean(.pred),
+               mean_residual = mean(residual),
+               RMSE = sqrt(mean(residual^2)),
+               MAE = mean(abs(residual)))
+```
+
+There is a systematic pattern of overprediction among observations with lower offensive grades and underprediction among observations with higher offensive grades. Specifically, observations with offensive grades at or below 40 were overpredicted by approximately 22 points on average, while observations with offensive grades above 90 were underpredicted by approximately 9 points. These findings motivated the investigation of a weighted loss function to increase predictive performance at the extremes of the offensive grade distribution.
+
+```{r}
+# assign greater weights to observations at the extremes of the offensive grade distribution to penalize their prediction errors more heavily
+ed_train_weighted <- ed_tidy_train |>
+  mutate(weights = case_when(
+    DEFENSE.GRADE <= 40 ~ 3,
+    DEFENSE.GRADE <= 50 ~ 2,
+    DEFENSE.GRADE <= 60 ~ 1.5,
+    DEFENSE.GRADE <= 70 ~ 1,
+    DEFENSE.GRADE <= 80 ~ 1,
+    DEFENSE.GRADE <= 90 ~ 2,
+    DEFENSE.GRADE <= 100 ~ 3
+  ),
+  weights = importance_weights(weights)) # convert assigned weights into importance weights for model fitting
+```
+
+```{r}
+# creating recipe
+ed_rec2_weighted <- recipe(DEFENSE.GRADE ~ ., data = ed_train_weighted) |> 
+  update_role(PLAYER.ID, NAME, TEAM, JERSEY.NUMBER, POSITION, WEEK, OPPONENT, RUN.DEFENSE.GRADE, CONFERENCE.LEVEL, PASS.RUSH.GRADE, SEASON, LOCATION, new_role = "id variable") |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors()) |> 
+  step_lincomb(all_numeric_predictors())
+```
+
+```{r}
+# specify modeling procedure
+ed_rec_weighted_lm_wf <- workflow() |>
+  add_recipe(ed_rec2_weighted) |>
+  add_model(ed_lm) |>
+  add_case_weights(weights)
+```
+
+```{r}
+# repeated 10-fold cross validation
+ed_weighted_folds <- vfold_cv(ed_train_weighted, v = 10, repeats = 3, strata = "DEFENSE.GRADE")
+```
+
+```{r}
+# perform cross-validation on the weighted linear regression model
+ed_rec_weighted_lm_res <- ed_rec_weighted_lm_wf |>
+  fit_resamples(
+    resamples = ed_weighted_folds,
+    metrics = metric_set(rmse, rsq, mae),
+    control = control_resamples(save_pred = TRUE)
+  )
+```
+
+```{r}
+# collect average cross-validation metrics
+ed_rec_weighted_lm_res |>
+  collect_metrics()
+```
+
+```{r}
+# fit the weighted linear regression model 
+ed_rec_weighted_lm_fit <- ed_rec_weighted_lm_wf |>
+  fit(data = ed_train_weighted)
+
+# generate test set predictions, combine them with actual offensive grades, and calculate residuals
+ed_rec_weighted_lm_pred <- ed_rec_weighted_lm_fit |>
+  predict(new_data = ed_tidy_test) |>
+  bind_cols(ed_tidy_test |> select(DEFENSE.GRADE)) |>
+  mutate(residual = DEFENSE.GRADE - .pred)
+```
+
+```{r}
+# group by actual offensive grade ranges, calculate metrics
+ed_rec_weighted_lm_pred |>
+  mutate(grade_range = cut(DEFENSE.GRADE,
+                           breaks = c(0, 40, 50, 60,
+                                      70, 80, 90, 100),
+                           include.lowest = TRUE)) |>
+  group_by(grade_range) |>
+  summarise(n = n(),
+            mean_actual = mean(DEFENSE.GRADE),
+            mean_predicted = mean(.pred),
+            mean_residual = mean(residual),
+            RMSE = sqrt(mean(residual^2)),
+            MAE = mean(abs(residual)))
+```
+
+There is still a systematic pattern of overprediction among observations with lower offensive grades and underprediction among observations with higher offensive grades.
+
+```{r}
+# calculate the test RMSE
+ed_rec_weighted_lm_pred |>
+  rmse(truth = DEFENSE.GRADE, estimate = .pred)
+```
+
+RMSE did not improve.
+
+### TabPFN (unable to run)
+
+```{r, eval = FALSE}
+# ID columns are kept for looking at predictions, but they are not predictors
+
+id_cols <- c("PLAYER.ID", "NAME", "TEAM", "JERSEY.NUMBER", "POSITION", "WEEK", "OPPONENT", "RUN.DEFENSE.GRADE", "CONFERENCE.LEVEL", "PASS.RUSH.GRADE", "SEASON", "LOCATION")
+```
+
+```{r, eval = FALSE}
+# how big is the context TabPFN has to read?
+
+ed_tidy_train |> 
+  select(-all_of(id_cols)) |> 
+  dim()
+```
+
+```{r, eval = FALSE}
+# added ignore_pretraining_limits = TRUE because my device needs this when there are more than 1,000 observations
+ctrl <- control_tab_pfn(device = "auto", ignore_pretraining_limits = TRUE, random_state = 6341)
+ctrl
+```
+
+```{r, eval = FALSE}
+# define the data set for the model 
+ed_model_train <- ed_tidy_train |> 
+  select(-all_of(id_cols))
+```
+
+```{r, eval = FALSE}
+tic("TabPFN fit + predict")
+ed_pfn <- tab_pfn(DEFENSE.GRADE ~ ., data = ed_model_train, control = ctrl)
+ed_pfn_preds <- augment(ed_pfn, ed_tidy_test)
+toc()
+
+saveRDS(ed_pfn_preds, "ed_pfn_preds.rds")
+
+# ran for over 24hrs...and did not finish
+```
+
+#### Evaluate Test Set
+
+```{r, eval = FALSE}
+# gathering metrics
+ed_pfn_preds |> 
+  ed_metrics(truth = DEFENSE.GRADE, estimate = .pred)
+```
+
+```{r, eval = FALSE}
+# Observed vs. predicted for TabPFN
+ed_pfn_preds |>
+  ggplot(aes(x = .pred, y = DEFENSE.GRADE)) +
+  geom_point(alpha = 0.3) +
+  geom_abline(linetype = "dashed", color = "green") +
+  labs(x = "Predicted Defense Grade (TabPFN)", y = "Observed Defense Grade") +
+  theme_bw()
+```
+
+### Stacking
+
+```{r}
+ed_tidy_stack <- stacks() |>
+  add_candidates(ed_set_res)
+```
+
+```{r}
+# info about the stack
+ed_tidy_stack
+```
+
+```{r}
+# viewing the actual data
+head(as_tibble(ed_tidy_stack))
+```
+
+```{r}
+# fit lasso model on stack
+ed_tidy_stack_coef <- ed_tidy_stack |>
+  blend_predictions()
+
+ed_tidy_stack_coef
+```
+
+```{r}
+# view results
+autoplot(ed_tidy_stack_coef) + theme_bw()
+autoplot(ed_tidy_stack_coef, type = "weights") + theme_bw()
+```
+
+```{r}
+# final fit with non-zero candidate members
+ed_tidy_stack_coef_final <- ed_tidy_stack_coef |>
+  fit_members()
+
+ed_tidy_stack_coef_final
+```
+
+#### Evaluate Test Set
+
+```{r}
+# predicted values for the stack and every member
+final.stack.pred.ed <- ed_tidy_test |>
+  select(DEFENSE.GRADE) |>
+  bind_cols(predict(ed_tidy_stack_coef_final, ed_tidy_test, type = "numeric", members = TRUE))
+```
+
+```{r}
+# calculate test RMSE and MAE for the stacked model
+stack_metrics <- metric_set(rmse, mae)
+
+final.stack.pred.ed |>
+  stack_metrics(truth = DEFENSE.GRADE, estimate = .pred)
+```
+
+Similar metrics compared to the rec2_lm model.
+
+### Pre-Training With the Lasso
+
+```{r}
+# specifying input variables
+input_features_ed <- ed_tidy_train |>
+  select(-PLAYER.ID, 
+         -NAME, 
+         -TEAM, 
+         -JERSEY.NUMBER, 
+         -POSITION, 
+         -WEEK, 
+         -OPPONENT, 
+         -RUN.DEFENSE.GRADE, 
+         -CONFERENCE.LEVEL,
+         -PASS.RUSH.GRADE, 
+         -SEASON, 
+         -LOCATION,
+         -DEFENSE.GRADE) |>
+  as.matrix()
+
+# specifying outcome
+outcome_ed <- ed_tidy_train$DEFENSE.GRADE
+
+# assigning teams to integers
+team_levels_ed <- levels(factor(ed_tidy_train$TEAM))
+input_team_ed <- as.integer(factor(ed_tidy_train$TEAM, levels = team_levels_ed))
+
+# finding optimal alpha
+pretrain_2 <- cv.ptLasso(x = input_features_ed, 
+                    y = outcome_ed, 
+                    groups = input_team_ed, 
+                    family = "gaussian", 
+                    type.measure = "mae",
+                    nfolds = 3)
+
+pretrain_2$alphahat
+```
+
+The results indicate that the optimal alpha is 0.1, suggesting that the overall model is practically preferred over incorporating team-specific pretraining.
+
+#### Evaluate Test Set
+
+```{r}
+# keep only test rows for teams seen in training and with at least 2 rows in the test, and map to the same ids
+ed_test_seen <- ed_tidy_test |>
+  filter(TEAM %in% team_levels_ed) |>
+  group_by(TEAM) |>
+  filter(n() >= 2) |>
+  ungroup()
+
+# specifying input variables
+input_features_ed_test <- ed_test_seen |> 
+  select(-PLAYER.ID, 
+         -NAME, 
+         -TEAM, 
+         -JERSEY.NUMBER, 
+         -POSITION, 
+         -WEEK, 
+         -OPPONENT, 
+         -RUN.DEFENSE.GRADE, 
+         -CONFERENCE.LEVEL,
+         -PASS.RUSH.GRADE, 
+         -SEASON, 
+         -LOCATION,
+         -DEFENSE.GRADE) |> 
+  as.matrix()
+
+# assigning teams to integers
+input_team_ed_test <- as.integer(factor(ed_test_seen$TEAM, levels = team_levels_ed))
+
+# specifying outcome
+outcome_ed_test <- ed_test_seen$DEFENSE.GRADE
+
+# creating predictions
+preds_2 <- predict(pretrain_2, xtest = input_features_ed_test,
+                      groups = input_team_ed_test,
+                      s = "lambda.min",
+                      ytest = outcome_ed_test)
+preds_2
+```
+
+Overall MSE is 5.782 -\> RMSE is 2.4046
+
+Pretrain MSE is 5.856 -\> RMSE is 2.4199
+
+Individual MSE is 6.150 -\> RMSE is 2.4799
+
+***Oddly low***
+
+## Final Model
+
+```{r}
+# extract the fitted rec2 lm workflow
+ed_final_model <- ed_rec2_lm_last |>
+  extract_workflow()
+
+# save the fitted ed model as an RDS file
+saveRDS(ed_final_model, "ed_model.rds")
+```
+
+```{r}
+# identify the original variables and their roles
+ed_final_model |>
+  extract_recipe() |>
+  summary(original = TRUE)
+```
+
+```{r}
+# extract the original input variable names
+ed_variables <- ed_final_model |>
+  extract_recipe() |>
+  summary(original = TRUE) |>
+  filter(role %in% c("predictor", "id variable")) |>
+  filter(!variable %in% c("RUN.DEFENSE.GRADE", "PASS.RUSH.GRADE", "POSITION")) |>
+  pull(variable)
+
+# create a blank ed csv template
+ed_template <- tibble(
+  !!!setNames(rep(list(character(0)), length(ed_variables)), ed_variables)
+)
+
+# reorder the ed template variables
+ed_template <- ed_template |>
+  relocate(PLAYER.ID, NAME, TEAM, JERSEY.NUMBER,
+           SEASON, WEEK, OPPONENT, LOCATION)
+
+# save the blank ed csv template
+write_csv(ed_template, "ed_template.csv")
+```
+
+```{r}
+# generate predicted defense grades for the test set
+ed_test_grades <- predict(ed_final_model, new_data = ed_tidy_test) |>
+  rename(PREDICTED.DEFENSE.GRADE = .pred)
+
+# combine test set data and predicted grades
+ed_exploration <- ed_tidy_test |>
+  bind_cols(ed_test_grades) |>
+  mutate(RESIDUAL = DEFENSE.GRADE - PREDICTED.DEFENSE.GRADE)
+
+# save the ed exploration dataset
+write.csv(ed_exploration, "ed_exploration.csv", row.names = FALSE)
+```
+
+# Evaluating
+
+```{r}
+# examine the range of predicted defense grades
+ed_rec2_lm_last |>
+  collect_predictions() |>
+  summarise(
+    min_pred = min(.pred),
+    max_pred = max(.pred),
+    below_0 = sum(.pred < 0),
+    above_100 = sum(.pred > 100),
+    pct_outside = mean(.pred < 0 | .pred > 100) * 100
+  )
+```
+
+```{r}
+# examine the range of predicted offense grades
+qb_rec2_lm_last |>
+  collect_predictions() |>
+  summarise(
+    min_pred = min(.pred),
+    max_pred = max(.pred),
+    below_0 = sum(.pred < 0),
+    above_100 = sum(.pred > 100),
+    pct_outside = mean(.pred < 0 | .pred > 100) * 100
+  )
+```
+
+Not good. Neither model should predict a grade above 100. Linear regression does not restrict predictions to the range of the response variable, so it is susceptible to this issue.
+
+Less than 1% of the edge test data exceeded 100. None of the qb data exceeded 100, but realistically could have. I will just add a hard cap of 100 and hard floor of 0 in my shiny app.
