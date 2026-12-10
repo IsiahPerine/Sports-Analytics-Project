@@ -1,0 +1,53 @@
+---
+title: "Visuals"
+author: "Isiah Perine"
+format: 
+  html:
+    toc: true
+    embed-resources: true
+editor: visual
+---
+
+```{r}
+library(tidyverse)
+library(ggplot2)
+```
+
+```{r}
+master <- read.csv("contracts_master.csv")
+```
+
+```{r}
+master$contract_length <- as.factor(master$contract_length)
+master <- master |>
+  mutate(
+    contract_length = fct_collapse(
+      contract_length,
+      "6+" = c("6", "7", "8")
+    )
+  )
+```
+
+```{r}
+ggplot(master, aes(x = contract_length)) +
+  geom_bar(color = "black", fill = "steelblue") +
+  facet_wrap(~ team_name) +
+  labs(
+    title = "Distribution of Contract Lengths by Team",
+    x = "Contract Length",
+    y = "Frequency"
+  ) +
+  theme_bw()
+```
+
+```{r}
+ggplot(master, aes(x = position)) +
+  geom_bar(color = "black", fill = "steelblue") +
+  facet_wrap(~ team_name, ncol = 4) +
+  labs(
+    title = "Position Counts by Team",
+    x = "Position",
+    y = "Count"
+  ) +
+  theme_bw()
+```
