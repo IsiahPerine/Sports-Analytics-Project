@@ -1,0 +1,1267 @@
+---
+title: "QB Modeling"
+author: "Isiah Perine"
+format: html
+editor: visual
+---
+
+```{r}
+library(shiny)
+library(tidyverse)
+library(tidymodels)
+library(plotly)
+library(reactable)
+```
+
+# QB Visualizations
+
+```{r}
+QB = read.csv("QB.Data.csv")
+```
+
+```{r}
+QBclean <- QB |>
+  mutate(
+    Week = as.numeric(str_remove(Week, "Wk\\. ")), # correcting Week
+    LOCATION = case_when(                          # creating Location
+      str_detect(Opp, "^vs") ~ "Home",
+      str_detect(Opp, "^@") ~ "Away"),
+    LOCATION = factor(LOCATION, levels = c("Home", "Away")),  # making Location a factor
+    Opp = str_remove(Opp, "^(vs|@)\\s*")) |> # remove 'vs' and '@' from Opp
+  rename(
+    PLAYER.ID = Player.Id,
+    NAME = Name,
+    TEAM = Team,
+    JERSEY.NUMBER = Jersey.Number,
+    POSITION = POS,
+    WEEK = Week,
+    OPPONENT = Opp,
+    PASS.GRADE = PASS.GRD,
+    KEY.PASS = KEY,
+    DROPBACKS = DB,
+    ATTEMPTS.PASS = ATT,
+    COMPLETIONS = COMP,
+    COMPLETION.PERCENTAGE = COMP.,
+    PASS.YARDS = PASS.YDS,
+    PASS.YARDS.PER.ATTEMPT = PASS.YPA,
+    PASS.TOUCHDOWNS = PASS.TD,
+    INTERCEPTIONS = INT,
+    SACKS = SK,
+    SCRAMBLES = SCR,
+    AVERAGE.TIME.THROW = avgTTT,
+    BATTED.PASSES = BP,
+    PASSES.BROKEN.UP = PBU,
+    TURNOVER.WORTHY.PLAYS = TWP,
+    BIG.TIME.THROWS = BTT,
+    DROPPED.PASSES = DP,
+    NFL.PASSER.RATING = RTG,
+    PASS.FIRST.DOWNS = X1D,
+    CONFERENCE.LEVEL = Conference_Level,
+    RUSH.GRADE = RUSH.GRD_rush,
+    KEY.RUSH = KEY_rush,
+    ATTEMPTS.RUSH = ATT_rush,
+    RUSH.YARDS = RUSH.YDS_rush,
+    RUSH.YARDS.PER.ATTEMPT = YPC_rush,
+    RUSH.TOUCHDOWNS = RUN.TD_rush,
+    RUSH.FIRST.DOWNS = X1D.RUSH_rush,
+    FUMBLES = FUM_rush,
+    FUMBLES.LOST = FUML_rush,
+    MISSED.TACKLES.FORCED = MTF.RUN_rush,
+    RUSH.YARDS.BEFORE.CONTACT = YBC_rush,
+    RUSH.YARDS.BEFORE.CONTACT.PER.ATTEMPT = YBC.ATT_rush,
+    RUSH.YARDS.AFTER.CONTACT = YCO_rush,
+    RUSH.YARDS.AFTER.CONTACT.PER.ATTEMPT = YCO.ATT_rush,
+    ATTEMPS.PASS.PERCENTAGE = P.ATT._accuracy,
+    ATTEMPTS.ACCURACY = ACC.ATT_accuracy,
+    ACCURATE.PLUS.THROWS.PERCENTAGE = PLUS._accuracy,
+    ACCURACY.PERCENTAGE = ACC._accuracy,
+    CATCHABLE.INACCURATE.PERCENTAGE = CAT.INAC._accuracy,
+    UNCATCHABLE.INACCURATE.PERCENTAGE = UNC.INAC._accuracy,
+    OTHER.PERCENTAGE = OTHER._accuracy,
+    INSIDE.POCKET.LAUNCH = I.S.POCKET_launch,
+    OUTSIDE.POCKET.LAUNCH = O.S.POCKET_launch,
+    LEFT.LAUNCH = Launch.LT_launch,
+    LEFT.LAUNCH.FOUR = X4..LT_launch,
+    LEFT.LAUNCH.THREE = X3.LT_launch,
+    LEFT.LAUNCH.TWO = X2.LT_launch,
+    LEFT.LAUNCH.ONE = X1.LT_launch,
+    CENTER.LAUNCH = C_launch,
+    RIGHT.LAUNCH.ONE = X1.RT_launch,
+    RIGHT.LAUNCH.TWO = X2.RT_launch,
+    RIGHT.LAUNCH.THREE = X3.RT_launch,
+    RIGHT.LAUNCH.FOUR = X4..RT_launch,
+    RIGHT.LAUNCH = Launch.RT_launch,
+    OFFENSE.GRADE = OFF.GRD,
+    SEASON = Season) |>
+  select(-SCR_rush, -ATT_accuracy, -ATT_launch, # essentially repeated variables
+         -TURNOVER.WORTHY.PLAYS, -BIG.TIME.THROWS, -KEY.PASS, -KEY.RUSH, -ATTEMPS.PASS.PERCENTAGE, -ATTEMPTS.ACCURACY, -ACCURATE.PLUS.THROWS.PERCENTAGE, -ACCURACY.PERCENTAGE, -CATCHABLE.INACCURATE.PERCENTAGE, -UNCATCHABLE.INACCURATE.PERCENTAGE, -OTHER.PERCENTAGE, -INSIDE.POCKET.LAUNCH, -OUTSIDE.POCKET.LAUNCH, -LEFT.LAUNCH, -LEFT.LAUNCH.FOUR, -LEFT.LAUNCH.THREE, -LEFT.LAUNCH.TWO, -LEFT.LAUNCH.ONE, -CENTER.LAUNCH, -RIGHT.LAUNCH.ONE, -RIGHT.LAUNCH.TWO, -RIGHT.LAUNCH.THREE, -RIGHT.LAUNCH.FOUR, -RIGHT.LAUNCH) |> # involve PFF grading
+  filter(ATTEMPTS.PASS >= 10) # filtering to players with at least 10 passing attempts
+```
+
+```{r}
+# splitting the data temporally
+qb_split <- make_splits(
+  QBclean |> filter(SEASON < 2025),
+  QBclean |> filter(SEASON == 2025))
+
+qb_tidy_train <- training(qb_split)
+qb_tidy_test <- testing(qb_split)
+```
+
+```{r}
+# distribution of grades (train)
+ggplot(aes(x = OFFENSE.GRADE), data = qb_tidy_train) +
+  geom_histogram(binwidth = 2.5, fill = "steelblue",
+                 color = "white", linewidth = 0.3) +
+  labs(title = "Distribution of Train Set Offensive Grades",
+       x = "PFF Offensive Grade",
+       y = "Frequency") +
+  scale_x_continuous(breaks = seq(0, 100, 10)) +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5),
+        panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank())
+```
+
+```{r}
+# distribution of grades (test)
+ggplot(aes(x = OFFENSE.GRADE), data = qb_tidy_test) +
+  geom_histogram(binwidth = 2.5, fill = "steelblue",
+                 color = "white", linewidth = 0.3) +
+  labs(title = "Distribution of Test Set Offensive Grades",
+       x = "PFF Offensive Grade",
+       y = "Frequency") +
+  scale_x_continuous(breaks = seq(0, 100, 10)) +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5),
+        panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank())
+
+sd(qb_tidy_test$OFFENSE.GRADE)
+```
+
+## Plot 1
+
+Do quarterbacks who make more big-time throws relative to turnover-worthy plays tend to have higher PFF offensive grades?
+
+```{r}
+# BTT - TWP Differential vs Offensive Grade
+QB.diff <- QB |>
+  mutate(BTT_TWP_Diff = BTT - TWP)
+
+
+ui <- fluidPage(
+  
+  titlePanel("NCAA Quarterback Analysis"),
+  
+  sidebarLayout(
+    
+    sidebarPanel(
+      
+      selectInput(
+        inputId = "season_plot1",
+        label = "Select Season:",
+        choices = sort(unique(QB.diff$Season)),
+        selected = max(QB.diff$Season)
+        )
+      
+    ),
+    
+    mainPanel(
+      
+      plotlyOutput(outputId = "plot1", height = "650px")
+      
+      )
+    
+    )
+  
+  )
+
+server <- function(input, output, session) {
+  
+  output$plot1 <- renderPlotly({
+    
+    plot1_data <- QB.diff |>
+      filter(Season == input$season_plot1)
+    
+    p <- ggplot(plot1_data, aes(x = BTT_TWP_Diff,
+                                y = OFF.GRD,
+                                color = Conference_Level,
+                                text = paste0("Player: ", Name,
+                                              "<br>Team: ", Team,
+                                              "<br>Season: ", Season,
+                                              "<br>Week: ", Week,
+                                              "<br>BTT: ", BTT,
+                                              "<br>TWP: ", TWP,
+                                              "<br>BTT - TWP: ", BTT_TWP_Diff,
+                                              "<br>Offensive Grade: ", OFF.GRD,
+                                              "<br>Conference Level: ", Conference_Level))) +
+      geom_jitter(width = 0.2, 
+                  height = 0,
+                  size = 1.8,
+                  alpha = 0.5) + 
+      scale_color_manual(values = c("P4" = 'red',
+                                    "G6" = 'blue')) +
+      labs(title = paste0("Big-Time Throws & Turnover-Worthy Plays ",
+                          input$season_plot1),
+           x = "Big-Time Throws & Turnover-Worthy Plays Differential",
+           y = "PFF Offensive Grade",
+           color = "Conference Level") +
+      theme_minimal() +
+      theme(plot.title = element_text(face = "bold", size = 16),
+            plot.subtitle = element_text(size = 11),
+            legend.position = "bottom")
+    
+    ggplotly(p, tooltip = "text")
+  })
+  
+}
+
+
+shinyApp(ui = ui, server = server)
+```
+
+## Plot 2
+
+How does quarterback performance change throughout the season, and do P4 and G6 quarterbacks follow different performance trends?
+
+```{r}
+QB <- QB |>
+  mutate(Week = as.numeric(str_remove(Week, "Wk\\. "))) |>
+  filter(Week == c(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14))
+
+
+ui <- fluidPage(
+  
+  titlePanel("Quarterback Performance Throughout the Season"),
+  
+  sidebarLayout(
+    
+    sidebarPanel(
+      
+      selectInput(
+        inputId = "season_plot2",
+        label = "Select Season:",
+        choices = sort(unique(QB$Season)),
+        selected = max(QB$Season)
+      )
+      
+    ),
+    
+    mainPanel(
+      
+      plotlyOutput(outputId = "plot2", height = "650px")
+      
+      )
+    
+    )
+  
+  )
+
+
+server <- function(input, output, session) {
+  
+  output$plot2 <- renderPlotly({
+    
+    plot2_data <- QB |>
+      filter(Season == input$season_plot2) |>
+      group_by(Week, Conference_Level) |>
+      summarize(Avg_OFF_GRD = mean(OFF.GRD, na.rm = TRUE),
+                .groups = "drop")
+    
+    p <- ggplot(plot2_data, aes(x = Week,
+                                y = Avg_OFF_GRD,
+                                color = Conference_Level,
+                                group = Conference_Level,
+                                text = paste0("Week: ", Week,
+                                              "<br>Conference Level: ", Conference_Level,
+                                              "<br>Average Offensive Grade: ",
+                                              round(Avg_OFF_GRD, 2)))) + 
+      geom_line(linewidth = 1) +
+      geom_point(size = 2) +
+      scale_color_manual(values = c("P4" = "red",
+                                    "G6" = "blue")) +
+      scale_x_continuous(breaks = sort(unique(plot2_data$Week))) +
+      labs(title = paste0("Quarterback Performance Throughout the Season ",
+                          input$season_plot2),
+           x = "Week",
+           y = "Average PFF Offensive Grade",
+           color = "Conference Level") +
+      theme_minimal() +
+      theme(plot.title = element_text(face = "bold",size = 16),
+            legend.position = "bottom")
+    
+    ggplotly(p, tooltip = "text")
+  })
+  
+}
+
+
+shinyApp(ui = ui,server = server)
+```
+
+# ED Visualizations
+
+```{r}
+ED <- read.csv("ED.Data.csv")
+```
+
+```{r}
+EDclean <- ED |>
+  mutate(
+    Week = as.numeric(str_remove(Week, "Wk\\. ")), # correcting Week
+    LOCATION = case_when(                          # creating Location
+      str_detect(Opp, "^vs") ~ "Home",
+      str_detect(Opp, "^@") ~ "Away"),
+    LOCATION = factor(LOCATION, levels = c("Home", "Away")),  # making Location a factor
+    Opp = str_remove(Opp, "^(vs|@)\\s*")) |> # remove 'vs' and '@' from Opp
+  rename(
+    PLAYER.ID = Player.Id,
+    NAME = Name,
+    TEAM = Team,
+    JERSEY.NUMBER = Jersey.Number,
+    POSITION = POS,
+    WEEK = Week,
+    OPPONENT = Opp,
+    SNAPS = DEF,
+    KEY.PLAYS = KEY,
+    TACKLES = TKL,
+    ASSISTS = AST,
+    FIRST.CONTACT = X1st,
+    MISSED.TACKLES = MT,
+    SACKS = SK,
+    HITS = HT,
+    HURRIES = HU,
+    PRESSURES = TPR,
+    BEATEN.DEFENDER = BD,
+    BATTED.PASSES = BP,
+    PASSES.BROKEN.UP = PBU,
+    INTERCEPTIONS = INT,
+    DROPPED.INTERCEPTIONS = DP.INT,
+    FORCED.FUMBLES = FF,
+    FORCED.FUMBLES.RECOVERED = FR,
+    TACKLES.FOR.LOSS.NO.GAIN = TFL.NG,
+    TARGETED = CTGT,
+    CONFERENCE.LEVEL = Conference_Level,
+    RUN.DEFENSE.GRADE = RUND.GRD_run,
+    KEY.PLAYS.RUN = KEY_run, 
+    SNAPS.RUN = RUND_run,
+    TACKLES.RUN = TKL_run,
+    ASSISTS.RUN = AST_run,
+    MISSED.TACKLES.RUN = MT_run,
+    STOPS = STOP_run,
+    TACKLES.FOR.LOSS.NO.GAIN.RUN = TFL.NG_run,
+    FORCED.FUMBLES.RUN = FF_run,
+    AVERAGE.DEPTH.TACKLE = ADOTK_run,
+    PASS.RUSH.GRADE = PRSH.GRD_passrush,
+    KEY.PLAYS.PASS = KEY_passrush,
+    SNAPS.PASS = PRSH_passrush,
+    SACKS.PASS = SK_passrush,
+    HITS.PASS = HT_passrush,
+    HURRIES.PASS = HU_passrush,
+    BEATEN.DEFENDER.PASS = BD_passrush,
+    UNBLOCKED.PRESSURES = UBP_passrush,
+    CLEANUP.PRESSURES = CUPP_passrush,
+    BATTED.PASSES.PASS = BP_passrush,
+    DEFENSE.GRADE = DEF.GRD,
+    SEASON = Season) |>
+  select(-KEY.PLAYS, -KEY.PLAYS.RUN, -KEY.PLAYS.PASS) |> # involve PFF grading 
+  filter(SNAPS >= 10) # filtering to players with at least 10 total snaps
+```
+
+```{r}
+# splitting the data temporally
+ed_split <- make_splits(
+  EDclean |> filter(SEASON < 2025),
+  EDclean |> filter(SEASON == 2025))
+
+ed_tidy_train <- training(ed_split)
+ed_tidy_test <- testing(ed_split)
+```
+
+```{r}
+# distribution of grades (train)
+ggplot(aes(x = DEFENSE.GRADE), data = ed_tidy_train) +
+  geom_histogram(binwidth = 2.5, fill = "steelblue",
+                 color = "white", linewidth = 0.3) +
+  labs(title = "Distribution of Train Set Defensive Grades",
+       x = "PFF Defensive Grade",
+       y = "Frequency") +
+  scale_x_continuous(breaks = seq(0, 100, 10)) +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5),
+        panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank())
+```
+
+```{r}
+# distribution of grades (test)
+ggplot(aes(x = DEFENSE.GRADE), data = ed_tidy_test) +
+  geom_histogram(binwidth = 2.5, fill = "steelblue",
+                 color = "white", linewidth = 0.3) +
+  labs(title = "Distribution of Test Set Defensive Grades",
+       x = "PFF Defensive Grade",
+       y = "Frequency") +
+  scale_x_continuous(breaks = seq(0, 100, 10)) +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5),
+        panel.grid.minor = element_blank(),
+        panel.grid.major.x = element_blank())
+```
+
+## Plot 3
+
+Which type of pass-rush production (sacks, hits, or hurries) has the strongest relationship with PFF pass-rush grade?
+
+```{r}
+ED.rates <- ED |>
+  filter(PRSH_passrush > 0) |>
+  mutate(Sack_Rate = (SK / PRSH_passrush) * 100,
+         Hit_Rate = (HT / PRSH_passrush) * 100,
+         Hurry_Rate = (HU / PRSH_passrush) * 100)
+
+
+ED.rates.long <- ED.rates |>
+  pivot_longer(cols = c(Sack_Rate,
+                        Hit_Rate,
+                        Hurry_Rate),
+               names_to = "Rush_Type",
+               values_to = "Rate") |>
+  mutate(Rush_Type = recode(Rush_Type,
+                            "Sack_Rate" = "Sack Rate",
+                            "Hit_Rate" = "Hit Rate",
+                            "Hurry_Rate" = "Hurry Rate"),
+         Rush_Type = factor(Rush_Type, 
+                            levels = c("Sack Rate",
+                                       "Hit Rate",
+                                       "Hurry Rate")))
+
+
+ui <- fluidPage(
+  
+  titlePanel("EDGE Pass-Rush Analysis"),
+  
+  sidebarLayout(
+    
+    sidebarPanel(
+      
+      selectInput(
+        inputId = "season_edge",
+        label = "Select Season:",
+        choices = sort(unique(ED.rates.long$Season)),
+        selected = max(ED.rates.long$Season)
+      ),
+      
+      selectInput(
+        inputId = "conference_edge",
+        label = "Select Conference Level:",
+        choices = sort(unique(ED.rates.long$Conference_Level)),
+        selected = "P4"
+      )
+      
+    ),
+    
+    mainPanel(
+      
+      plotlyOutput(outputId = "edge_plot",height = "650px")
+      
+      )
+    
+    )
+  
+  )
+
+
+server <- function(input, output, session) {
+  
+  output$edge_plot <- renderPlotly({
+    
+    plot_data <- ED.rates.long |>
+      filter(Season == input$season_edge,
+             Conference_Level == input$conference_edge)
+
+    p <- ggplot(plot_data, aes(x = Rate,
+                               y = PRSH.GRD_passrush,
+                               text = paste0("Player: ", Name,
+                                             "<br>Team: ", Team,
+                                             "<br>Season: ", Season,
+                                             "<br>Week: ", Week,
+                                             "<br>Pass-Rush Outcome: ", Rush_Type,
+                                             "<br>Rate: ", round(Rate, 2), "%",
+                                             "<br>Pass-Rush Grade: ", round(PRSH.GRD_passrush, 2),
+                                             "<br>Conference Level: ", Conference_Level))) +
+      geom_point(size = 2, alpha = 0.6) +
+      facet_wrap(~ Rush_Type,
+                 scales = "free_x",
+                 nrow = 1) +
+      labs(title = paste0("Pass-Rush Production Rates ",
+                          input$conference_edge,
+                          " ",
+                          input$season_edge),
+        x = "Rate (%)",
+        y = "PFF Pass-Rush Grade") +
+      theme_minimal() +
+      theme(plot.title = element_text(face = "bold", size = 16),
+            legend.position = "bottom",
+            strip.text = element_text(face = "bold",size = 12))
+    
+    ggplotly(p, tooltip = "text")
+  })
+  
+}
+
+
+shinyApp(ui = ui, server = server)
+```
+
+## Plot 4
+
+Do pass-rush specialists, run-defense specialists, or more balanced EDGE defenders receive the highest overall PFF grades?
+
+(An EDGE defender is classified as a specialist when one grade is at least 6.8 points higher than the other. Players whose grades differ by less than 6.8 points are classified as balanced.)
+
+```{r}
+ED.type <- ED |>
+  filter(!is.na(PRSH.GRD_passrush),
+         !is.na(RUND.GRD_run),
+         !is.na(DEF.GRD)) |>
+  mutate(EDGE_Type = case_when(PRSH.GRD_passrush - RUND.GRD_run >= 6.8 ~
+                                 "Pass-Rush Specialist",
+                               RUND.GRD_run - PRSH.GRD_passrush >= 6.8 ~
+                                 "Run-Defense Specialist",
+                               TRUE ~ "Balanced"),
+         EDGE_Type = factor(EDGE_Type, levels = c("Pass-Rush Specialist",
+                                                  "Balanced",
+                                                  "Run-Defense Specialist")))
+
+
+ui <- fluidPage(
+  
+  titlePanel("EDGE Defender Analysis"),
+  
+  sidebarLayout(
+    
+    sidebarPanel(
+      
+      selectInput(
+        inputId = "season_plot4",
+        label = "Select Season:",
+        choices = sort(unique(ED.type$Season)),
+        selected = max(ED.type$Season)
+      ),
+      
+      selectInput(
+        inputId = "conference_plot4",
+        label = "Select Conference Level:",
+        choices = sort(unique(ED.type$Conference_Level)),
+        selected = "P4"
+      )
+      
+    ),
+    
+    mainPanel(
+      
+      plotlyOutput(outputId = "plot5", height = "650px")
+      
+      )
+    
+    )
+  
+  )
+
+
+
+server <- function(input, output, session) {
+  
+  output$plot5 <- renderPlotly({
+    
+    plot5_data <- ED.type |>
+      filter(Season == input$season_plot4,
+             Conference_Level == input$conference_plot4)
+    
+    p <- ggplot(plot5_data, aes(x = EDGE_Type,
+                                y = DEF.GRD)) +
+      geom_boxplot(alpha = 0.7) +
+      labs(title = paste0("Overall Grade by EDGE Defender Type ",
+                          input$conference_plot4,
+                          " ",
+                          input$season_plot4),
+        x = "EDGE Defender Type",
+        y = "PFF Overall Defensive Grade") +
+      theme_minimal() +
+      theme(plot.title = element_text(face = "bold", size = 16))
+    
+    ggplotly(p)
+  })
+  
+}
+
+
+shinyApp(ui = ui, server = server)
+```
+
+# QB Table
+
+Which quarterbacks are producing the strongest combination of overall performance, big-time throws, and ball security?
+
+```{r}
+QB.table <- QB |>
+  mutate(BTT_TWP_Diff = BTT - TWP)
+
+ui <- fluidPage(
+  
+  titlePanel("Quarterback Performance Table"),
+  
+  sidebarLayout(
+    
+    sidebarPanel(
+      
+      selectInput(
+        inputId = "qb_season",
+        label = "Select Season:",
+        choices = sort(unique(QB.table$Season)),
+        selected = max(QB.table$Season)
+      ),
+      
+      selectInput(
+        inputId = "qb_conference",
+        label = "Select Conference Level:",
+        choices = sort(unique(QB.table$Conference_Level)),
+        selected = "P4"
+      )
+      
+    ),
+    
+    mainPanel(
+      
+      reactableOutput("qb_table")
+      
+      )
+    
+    )
+  
+  )
+
+
+server <- function(input, output, session) {
+  
+  output$qb_table <- renderReactable({
+    
+    table_data <- QB.table |>
+      filter(Season == input$qb_season,
+             Conference_Level == input$qb_conference) |>
+      select(Name,
+             Team,
+             Week,
+             OFF.GRD,
+             BTT,
+             TWP,
+             BTT_TWP_Diff)
+    
+    reactable(table_data,
+              searchable = TRUE,
+              filterable = TRUE,
+              sortable = TRUE,
+              striped = TRUE,
+              highlight = TRUE,
+              defaultPageSize = 15,
+              defaultSorted = list(OFF.GRD = "desc"),
+              columns = list(Name = colDef(name = "Player"),
+                             Team = colDef(name = "Team"),
+                             Week = colDef(name = "Week"),
+                             OFF.GRD = colDef(name = "Offensive Grade",
+                                              format = colFormat(digits = 1),
+                                              style = function(value) {
+                                                width <- paste0(value,"%")
+                                                list(background = paste0("linear-gradient(90deg, ",
+                                                                         "#d9ead3 ",
+                                                                         width,
+                                                                         ", transparent ",
+                                                                         width,
+                                                                         ")"))
+                                                }),
+                             BTT = colDef(name = "Big-Time Throws"),
+                             TWP = colDef(name = "Turnover-Worthy Plays"),
+                             BTT_TWP_Diff = colDef(name = "BTT - TWP",
+                                                   style = function(value) {
+                                                     if (value > 0) {
+                                                       list(background = "#d9ead3",
+                                                            fontWeight = "bold")
+                                                       } else if (value < 0) {
+                                                         list(background = "#f4cccc",
+                                                              fontWeight = "bold")
+                                                         } else {
+                                                           list(background = "#eeeeee")
+                                                         }
+                                                     })
+                             )
+              
+              )
+  })
+}
+
+
+shinyApp(ui = ui, server = server)
+```
+
+# ED Table 1
+
+Which EDGE defenders provide the strongest combination of pass-rush and run-defense performance?
+
+```{r}
+
+ED.table <- ED |>
+  filter(!is.na(PRSH.GRD_passrush),
+         !is.na(RUND.GRD_run),
+         !is.na(DEF.GRD)) |>
+  mutate(EDGE_Type = case_when( PRSH.GRD_passrush - RUND.GRD_run >= 6.8 ~
+                                  "Pass-Rush Specialist",
+                                RUND.GRD_run - PRSH.GRD_passrush >= 6.8 ~
+                                  "Run-Defense Specialist",
+                                TRUE ~ "Balanced"))
+
+
+ui <- fluidPage(
+  
+  titlePanel("EDGE Defender Scouting Table"),
+  
+  sidebarLayout(
+    
+    sidebarPanel(
+      
+      selectInput(
+        inputId = "edge_season",
+        label = "Select Season:",
+        choices = sort(unique(ED.table$Season)),
+        selected = max(ED.table$Season)
+      ),
+      
+      selectInput(
+        inputId = "edge_conference",
+        label = "Select Conference Level:",
+        choices = sort(unique(ED.table$Conference_Level)),
+        selected = "P4"
+      )
+      
+    ),
+    
+    mainPanel(
+      
+      reactableOutput("edge_table")
+      
+    )
+  )
+)
+
+
+server <- function(input, output, session) {
+  
+  output$edge_table <- renderReactable({
+    
+    table_data <- ED.table |>
+      filter(Season == input$edge_season,
+             Conference_Level == input$edge_conference) |>
+      select(Name,
+             Team,
+             Week,
+             DEF.GRD,
+             PRSH.GRD_passrush,
+             RUND.GRD_run,
+             EDGE_Type,
+             SK)
+    
+    reactable(table_data,
+              searchable = TRUE,
+              filterable = TRUE,
+              sortable = TRUE,
+              striped = TRUE,
+              highlight = TRUE,
+              defaultPageSize = 15,
+              defaultSorted = list(DEF.GRD = "desc"),
+              columns = list(Name = colDef(name = "Player"),
+                             Team = colDef(name = "Team"),
+                             Week = colDef(name = "Week"),
+                             DEF.GRD = colDef(name = "Overall Grade",
+                                              format = colFormat(digits = 1),
+                                              style = function(value) {
+                                                width <- paste0(value,"%")
+                                                list(background = paste0("linear-gradient(90deg, ",
+                                                                         "#d9ead3 ",
+                                                                         width,
+                                                                         ", transparent ",
+                                                                         width,
+                                                                         ")")
+                                                )
+                                                }),
+                             PRSH.GRD_passrush = colDef(name = "Pass-Rush Grade",
+                                                        format = colFormat(digits = 1),
+                                                        style = function(value) {
+                                                          width <- paste0(value,"%")
+                                                          list(background = paste0("linear-gradient(90deg, ",
+                                                                                   "#cfe2f3 ",
+                                                                                   width,
+                                                                                   ", transparent ",
+                                                                                   width,
+                                                                                   ")")
+                                                          )
+                                                          }),
+                             RUND.GRD_run = colDef(name = "Run-Defense Grade",
+                                                   format = colFormat(digits = 1),
+                                                   style = function(value) {
+                                                     width <- paste0(value,"%")
+                                                     list(background = paste0("linear-gradient(90deg, ",
+                                                                              "#fce5cd ",
+                                                                              width,", transparent ",
+                                                                              width,
+                                                                              ")")
+                                                     )
+                                                     }),
+                             EDGE_Type = colDef(name = "EDGE Type",
+                                                style = function(value) {
+                                                  if (value == "Pass-Rush Specialist") {
+                                                    list(background = "#cfe2f3",
+                                                         fontWeight = "bold")
+                                                    } else if (value == "Run-Defense Specialist") {
+                                                      list(background = "#fce5cd",
+                                                           fontWeight = "bold")
+                                                      } else {
+                                                        list(background = "#eeeeee",
+                                                             fontWeight = "bold")
+                                                      }
+                                                  }),
+                             SK = colDef(name = "Sacks")
+                             )
+              )
+    
+  })
+  
+}
+
+
+shinyApp(ui = ui, server = server)
+```
+
+# ED Table 2
+
+Which EDGE defenders are making the most plays that directly disrupt the offense?
+
+```{r}
+# =========================================================
+# UI
+# =========================================================
+
+ui <- fluidPage(
+  
+  titlePanel("EDGE Defensive Impact Leaderboard"),
+  
+  sidebarLayout(
+    
+    sidebarPanel(
+      
+      # Season dropdown
+      selectInput(
+        inputId = "edge_season",
+        label = "Select Season:",
+        choices = sort(unique(ED$Season)),
+        selected = max(ED$Season, na.rm = TRUE)
+      ),
+      
+      # Conference dropdown
+      selectInput(
+        inputId = "edge_conference",
+        label = "Select Conference Level:",
+        choices = sort(unique(ED$Conference_Level)),
+        selected = "P4"
+      )
+      
+    ),
+    
+    mainPanel(
+      
+      h4("Season Defensive Production"),
+      
+      p(
+        "Impact Plays = Sacks + QB Hits + Hurries + ",
+        "Tackles for Loss + Forced Fumbles"
+      ),
+      
+      reactableOutput("edge_table")
+      
+    )
+  )
+)
+
+
+# =========================================================
+# SERVER
+# =========================================================
+
+server <- function(input, output, session) {
+  
+  output$edge_table <- renderReactable({
+    
+    # -----------------------------------------------------
+    # FILTER AND SUMMARIZE DATA
+    # -----------------------------------------------------
+    
+    table_data <- ED |>
+      
+      # Filter by user selections
+      filter(
+        Season == input$edge_season,
+        Conference_Level == input$edge_conference
+      ) |>
+      
+      # Create one row per player
+      group_by(
+        Name,
+        Team
+      ) |>
+      
+      # Calculate season totals
+      summarize(
+        
+        Tackles = sum(
+          TKL,
+          na.rm = TRUE
+        ),
+        
+        Sacks = sum(
+          SK,
+          na.rm = TRUE
+        ),
+        
+        QB_Hits = sum(
+          HT,
+          na.rm = TRUE
+        ),
+        
+        Hurries = sum(
+          HU,
+          na.rm = TRUE
+        ),
+        
+        Tackles_For_Loss = sum(
+          TFL.NG,
+          na.rm = TRUE
+        ),
+        
+        Forced_Fumbles = sum(
+          FF,
+          na.rm = TRUE
+        ),
+        
+        .groups = "drop"
+      ) |>
+      
+      # Create Impact Plays
+      mutate(
+        Impact_Plays =
+          Sacks +
+          QB_Hits +
+          Hurries +
+          Tackles_For_Loss +
+          Forced_Fumbles
+      ) |>
+      
+      # Sort highest to lowest
+      arrange(
+        desc(Impact_Plays)
+      ) |>
+      
+      # Rank players
+      # Players with the same Impact Plays receive the same rank
+      mutate(
+        Rank = min_rank(
+          desc(Impact_Plays)
+        )
+      ) |>
+      
+      # Select final table columns
+      select(
+        Rank,
+        Name,
+        Team,
+        Tackles,
+        Sacks,
+        QB_Hits,
+        Hurries,
+        Tackles_For_Loss,
+        Forced_Fumbles,
+        Impact_Plays
+      )
+    
+    
+    # -----------------------------------------------------
+    # CREATE REACTABLE
+    # -----------------------------------------------------
+    
+    reactable(
+      
+      table_data,
+      
+      searchable = TRUE,
+      filterable = TRUE,
+      sortable = TRUE,
+      striped = TRUE,
+      highlight = TRUE,
+      
+      defaultPageSize = 15,
+      
+      columns = list(
+        
+        
+        # =================================================
+        # RANK
+        # =================================================
+        
+        Rank = colDef(
+          
+          name = "Rank",
+          
+          width = 75,
+          
+          align = "center",
+          
+          cell = function(value) {
+            
+            if (value == 1) {
+              
+              "🥇"
+              
+            } else if (value == 2) {
+              
+              "🥈"
+              
+            } else if (value == 3) {
+              
+              "🥉"
+              
+            } else {
+              
+              paste0("#", value)
+              
+            }
+          }
+        ),
+        
+        
+        # =================================================
+        # PLAYER
+        # =================================================
+        
+        Name = colDef(
+          
+          name = "Player",
+          
+          minWidth = 150,
+          
+          style = list(
+            fontWeight = "bold"
+          )
+        ),
+        
+        
+        # =================================================
+        # TEAM
+        # =================================================
+        
+        Team = colDef(
+          
+          name = "Team",
+          
+          minWidth = 120
+        ),
+        
+        
+        # =================================================
+        # TACKLES
+        # =================================================
+        
+        Tackles = colDef(
+          
+          name = "Tackles",
+          
+          align = "center"
+        ),
+        
+        
+        # =================================================
+        # SACKS
+        # =================================================
+        
+        Sacks = colDef(
+          
+          name = "Sacks",
+          
+          align = "center",
+          
+          # Add a star for 2+ sacks
+          cell = function(value) {
+            
+            if (value >= 2) {
+              
+              paste0("★ ", value)
+              
+            } else {
+              
+              value
+              
+            }
+          },
+          
+          # Highlight players with 2+ sacks
+          style = function(value) {
+            
+            if (value >= 2) {
+              
+              list(
+                background = "#fff2cc",
+                fontWeight = "bold"
+              )
+              
+            } else {
+              
+              list()
+              
+            }
+          }
+        ),
+        
+        
+        # =================================================
+        # QB HITS
+        # =================================================
+        
+        QB_Hits = colDef(
+          
+          name = "QB Hits",
+          
+          align = "center"
+        ),
+        
+        
+        # =================================================
+        # HURRIES
+        # =================================================
+        
+        Hurries = colDef(
+          
+          name = "Hurries",
+          
+          align = "center"
+        ),
+        
+        
+        # =================================================
+        # TACKLES FOR LOSS
+        # =================================================
+        
+        Tackles_For_Loss = colDef(
+          
+          name = "TFL",
+          
+          align = "center"
+        ),
+        
+        
+        # =================================================
+        # FORCED FUMBLES
+        # =================================================
+        
+        Forced_Fumbles = colDef(
+          
+          name = "Forced Fumbles",
+          
+          align = "center",
+          
+          # Add lightning bolt for forced fumbles
+          cell = function(value) {
+            
+            if (value > 0) {
+              
+              paste0("⚡ ", value)
+              
+            } else {
+              
+              value
+              
+            }
+          },
+          
+          # Highlight forced fumbles
+          style = function(value) {
+            
+            if (value > 0) {
+              
+              list(
+                background = "#fce5cd",
+                fontWeight = "bold"
+              )
+              
+            } else {
+              
+              list()
+              
+            }
+          }
+        ),
+        
+        
+        # =================================================
+        # IMPACT PLAYS
+        # =================================================
+        
+        Impact_Plays = colDef(
+          
+          name = "Impact Plays",
+          
+          align = "center",
+          
+          minWidth = 140,
+          
+          # Add visual data bar
+          style = function(value) {
+            
+            max_value <- max(
+              table_data$Impact_Plays,
+              na.rm = TRUE
+            )
+            
+            width <- paste0(
+              (value / max_value) * 100,
+              "%"
+            )
+            
+            list(
+              
+              background = paste0(
+                "linear-gradient(90deg, ",
+                "#b6d7a8 ",
+                width,
+                ", transparent ",
+                width,
+                ")"
+              ),
+              
+              fontWeight = "bold"
+            )
+          }
+        )
+      )
+    )
+    
+  })
+  
+}
+
+
+# =========================================================
+# RUN APP
+# =========================================================
+
+shinyApp(
+  ui = ui,
+  server = server
+)
+```
