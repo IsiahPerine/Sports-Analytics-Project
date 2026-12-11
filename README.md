@@ -21,3 +21,6 @@ R Studio & Shiny
 
 ## Data Source
 Pro Football Focus (PFF)
+
+## Presentation
+[View Presentation](https://youtu.be/5cJ0RghpYss)
